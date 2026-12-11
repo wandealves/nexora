@@ -1,0 +1,5 @@
+# Health checks não têm respostas 4xx.
+openapi.yaml:
+  operation-4xx-response:
+    - '#/paths/~1health/get/responses'
+    - '#/paths/~1ready/get/responses'

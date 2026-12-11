@@ -1,0 +1,9 @@
+extends:
+  - recommended
+rules:
+  operation-4xx-response: error
+  security-defined: error
+  # O servidor declarado é o ambiente local de desenvolvimento.
+  no-server-example.com: off
+  # ConversationEvent documenta o payload SSE, que não é referenciável em text/event-stream.
+  no-unused-components: off
