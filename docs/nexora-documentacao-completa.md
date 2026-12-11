@@ -1600,7 +1600,8 @@ documento é a do **Agent Engine**, incluindo:
 -   Orçamento e cancelamento.
 -   Testes de avaliação.
 
-A especificação está em `agent-engine-especificacao.md`.
+A especificação está em
+[agent-engine-especificacao.md](agent-engine-especificacao.md).
 
 Essa camada é o núcleo do produto. Sua independência de LLM e de
 framework de orquestração permitirá evoluir a plataforma sem reconstruir
