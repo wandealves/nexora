@@ -61,7 +61,7 @@ jobs:
         working-directory: ai-agent-engine
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.13.14"
           working-directory: ai-agent-engine

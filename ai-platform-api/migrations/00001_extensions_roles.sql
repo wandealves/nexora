@@ -6,14 +6,22 @@ CREATE EXTENSION IF NOT EXISTS citext;
 -- migrações (infrastructure/database/init ou provisionamento). Nenhuma tem
 -- BYPASSRLS nem é dona de tabelas, então o RLS sempre se aplica a elas.
 -- +goose StatementBegin
+-- Duas sessões migrando bancos diferentes do mesmo cluster ao mesmo tempo
+-- (ex.: testes em paralelo) podem tentar criar a mesma role: a que perder a
+-- corrida recebe unique_violation, e a role já existir é o resultado desejado.
 DO $$
+DECLARE
+  r text;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nexora_api') THEN
-    CREATE ROLE nexora_api NOLOGIN NOBYPASSRLS;
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nexora_engine') THEN
-    CREATE ROLE nexora_engine NOLOGIN NOBYPASSRLS;
-  END IF;
+  FOREACH r IN ARRAY ARRAY['nexora_api', 'nexora_engine'] LOOP
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      BEGIN
+        EXECUTE format('CREATE ROLE %I NOLOGIN NOBYPASSRLS', r);
+      EXCEPTION WHEN duplicate_object OR unique_violation THEN
+        NULL;
+      END;
+    END IF;
+  END LOOP;
 END
 $$;
 -- +goose StatementEnd
