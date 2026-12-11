@@ -1,0 +1,22 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color-scheme: light dark;
+}
+
+.shell {
+  max-width: 40rem;
+  margin: 4rem auto;
+  padding: 0 1rem;
+}
+
+.tagline {
+  opacity: 0.7;
+}
+
+[data-state='online'] {
+  color: #1a7f37;
+}
+
+[data-state='offline'] {
+  color: #cf222e;
+}
