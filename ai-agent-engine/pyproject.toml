@@ -1,0 +1,46 @@
+[project]
+name = "nexora-agent-engine"
+version = "0.1.0"
+description = "Agent Engine da Nexora: execução de agentes independente de provedor de LLM"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.15"
+dependencies = [
+    "fastapi==0.168.0",
+    "uvicorn[standard]==0.56.0",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.4",
+    "psycopg[binary,pool]==3.3.10",
+    "redis==8.2.0",
+    "aio-pika==10.2.3",
+]
+
+[dependency-groups]
+dev = [
+    "ruff==0.17.7",
+    "mypy==2.4.1",
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
+    "httpx==0.29.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py315"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "RUF"]
+ignore = ["S101"]  # assert é usado nos testes
+
+[tool.mypy]
+python_version = "3.15"
+strict = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
