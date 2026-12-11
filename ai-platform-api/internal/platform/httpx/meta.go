@@ -48,14 +48,20 @@ func clientIP(r *http.Request, trusted []netip.Prefix) string {
 		return host
 	}
 	hops := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	var first string
 	for i := len(hops) - 1; i >= 0; i-- {
 		hop, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
 		if err != nil {
-			break
+			return host // cadeia malformada: não confia em nada dela
 		}
 		if !isTrusted(hop, trusted) {
 			return hop.String()
 		}
+		first = hop.String()
+	}
+	if first != "" {
+		// Todos os saltos são confiáveis: o cliente é o primeiro da cadeia.
+		return first
 	}
 	return host
 }

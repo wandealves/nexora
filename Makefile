@@ -4,6 +4,7 @@ COMPOSE   := docker compose --env-file .env -f infrastructure/compose/compose.ya
 PROFILES  ?=
 UV        := uv
 PNPM      := pnpm
+TEST_REDIS_ADDR ?= localhost:$(or $(REDIS_PORT),6379)
 TEST_DATABASE_URL ?= postgres://nexora:$(shell grep -E '^POSTGRES_PASSWORD=' .env 2>/dev/null | cut -d= -f2-)@localhost:$(or $(POSTGRES_PORT),5432)/nexora?sslmode=disable
 
 .PHONY: help env up down logs ps migrate gen gen-check lint test test-api test-engine test-web
@@ -11,8 +12,12 @@ TEST_DATABASE_URL ?= postgres://nexora:$(shell grep -E '^POSTGRES_PASSWORD=' .en
 help: ## Lista os comandos
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
 
-env: ## Cria o .env a partir do .env.example, se não existir
-	@test -f .env || (cp .env.example .env && echo ".env criado a partir de .env.example: troque as senhas")
+env: ## Cria o .env (se não existir) e gera a chave JWT (se faltar)
+	@test -f .env || (cp .env.example .env && chmod 600 .env && echo ".env criado a partir de .env.example: troque as senhas")
+	@grep -qE '^JWT_PRIVATE_KEY=.+' .env || ( \
+	  sed -i '/^JWT_PRIVATE_KEY=/d' .env && \
+	  echo "JWT_PRIVATE_KEY=$$(openssl genpkey -algorithm ed25519 | base64 -w0)" >> .env && \
+	  echo "chave JWT Ed25519 gerada no .env")
 
 up: env ## Sobe todo o ambiente (PROFILES=ollama para incluir o Ollama)
 	$(COMPOSE) $(if $(PROFILES),--profile $(PROFILES)) up -d --build --wait
@@ -34,7 +39,7 @@ gen: ## Regenera código a partir do OpenAPI e das queries
 	cd ai-platform-web && $(PNPM) gen:api
 
 gen-check: gen ## Falha se o código gerado estiver desatualizado
-	git diff --exit-code -- ai-platform-api/internal ai-platform-web/src/services/api-types.ts
+	git diff --exit-code -- ai-platform-api/internal/api/gen ai-platform-api/internal/store ai-platform-web/src/services/api-types.ts
 
 lint: ## Lint de todos os projetos
 	cd ai-platform-api && go vet ./... && npx -y @redocly/cli@2.91.0 lint api/openapi.yaml --config api/redocly.yaml
@@ -44,7 +49,7 @@ lint: ## Lint de todos os projetos
 test: test-api test-engine test-web ## Testes de todos os projetos
 
 test-api: ## Testes Go (integração usa o Postgres do compose)
-	cd ai-platform-api && TEST_DATABASE_URL='$(TEST_DATABASE_URL)' go test ./...
+	cd ai-platform-api && TEST_DATABASE_URL='$(TEST_DATABASE_URL)' TEST_REDIS_ADDR='$(TEST_REDIS_ADDR)' go test ./...
 
 test-engine: ## Testes do engine
 	cd ai-agent-engine && $(UV) run pytest
