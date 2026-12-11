@@ -47,7 +47,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cria usuário, organização e workspace padrão */
+        /**
+         * Cria usuário, organização e workspace padrão
+         * @description Abre a sessão: devolve o access token no corpo e o refresh token no
+         *     cookie `nexora_refresh` (HttpOnly, SameSite=Strict, Path=/api/v1/auth).
+         */
         post: operations["register"];
         delete?: never;
         options?: never;
@@ -64,7 +68,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Autentica com e-mail e senha */
+        /**
+         * Autentica com e-mail e senha
+         * @description Mesma resposta 401 (`invalid_credentials`) para e-mail inexistente,
+         *     senha errada ou conta desativada. Tentativas são limitadas por e-mail
+         *     e por IP (429 com `Retry-After`).
+         */
         post: operations["login"];
         delete?: never;
         options?: never;
@@ -82,9 +91,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Troca o refresh token por um novo par (rotação)
-         * @description O refresh token usado é invalidado. Reutilizar um token já trocado
-         *     revoga toda a família de tokens (detecção de roubo).
+         * Renova o access token usando o cookie de refresh (rotação)
+         * @description O refresh token do cookie é trocado por um novo (novo `Set-Cookie`).
+         *     Reutilizar um token já trocado revoga toda a família de tokens
+         *     (detecção de roubo). Requisições com `Origin` não permitido recebem 403.
          */
         post: operations["refreshToken"];
         delete?: never;
@@ -102,7 +112,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Revoga a família do refresh token informado */
+        /**
+         * Encerra a sessão do cookie de refresh
+         * @description Revoga a família do refresh token (se válido) e sempre apaga o cookie.
+         *     Não exige access token, para funcionar mesmo com ele expirado.
+         */
         post: operations["logout"];
         delete?: never;
         options?: never;
@@ -743,16 +757,15 @@ export interface components {
             /** Format: password */
             password: string;
         };
-        RefreshRequest: {
-            refresh_token: string;
-        };
-        TokenPair: {
+        AccessToken: {
             access_token: string;
-            refresh_token: string;
             /** @enum {string} */
             token_type: "Bearer";
             /** @description Validade do access token em segundos */
             expires_in: number;
+            user: components["schemas"]["User"];
+            organization: components["schemas"]["Organization"];
+            role: components["schemas"]["MemberRole"];
         };
         User: {
             /** Format: uuid */
@@ -1240,6 +1253,8 @@ export interface components {
         };
     };
     parameters: {
+        /** @description Refresh token (definido pela própria API; inacessível ao JavaScript) */
+        RefreshCookie: string;
         Id: string;
         Limit: number;
         /** @description Valor opaco de `next_cursor` da página anterior */
@@ -1247,7 +1262,13 @@ export interface components {
         IdempotencyKey: string;
     };
     requestBodies: never;
-    headers: never;
+    headers: {
+        /**
+         * @description `nexora_refresh=<token>; HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth; Max-Age=...`
+         *     (no logout, `Max-Age=0` apaga o cookie).
+         */
+        SetRefreshCookie: string;
+    };
     pathItems: never;
 }
 export type $defs = Record<string, never>;
@@ -1317,14 +1338,16 @@ export interface operations {
             /** @description Conta criada */
             201: {
                 headers: {
+                    "Set-Cookie": components["headers"]["SetRefreshCookie"];
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TokenPair"];
+                    "application/json": components["schemas"]["AccessToken"];
                 };
             };
             400: components["responses"]["BadRequest"];
             409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
             default: components["responses"]["Error"];
         };
     };
@@ -1344,14 +1367,16 @@ export interface operations {
             /** @description Autenticado */
             200: {
                 headers: {
+                    "Set-Cookie": components["headers"]["SetRefreshCookie"];
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TokenPair"];
+                    "application/json": components["schemas"]["AccessToken"];
                 };
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            429: components["responses"]["TooManyRequests"];
             default: components["responses"]["Error"];
         };
     };
@@ -1360,24 +1385,25 @@ export interface operations {
             query?: never;
             header?: never;
             path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RefreshRequest"];
+            cookie?: {
+                /** @description Refresh token (definido pela própria API; inacessível ao JavaScript) */
+                nexora_refresh?: components["parameters"]["RefreshCookie"];
             };
         };
+        requestBody?: never;
         responses: {
-            /** @description Novo par de tokens */
+            /** @description Novo access token */
             200: {
                 headers: {
+                    "Set-Cookie": components["headers"]["SetRefreshCookie"];
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TokenPair"];
+                    "application/json": components["schemas"]["AccessToken"];
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             default: components["responses"]["Error"];
         };
     };
@@ -1386,22 +1412,22 @@ export interface operations {
             query?: never;
             header?: never;
             path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RefreshRequest"];
+            cookie?: {
+                /** @description Refresh token (definido pela própria API; inacessível ao JavaScript) */
+                nexora_refresh?: components["parameters"]["RefreshCookie"];
             };
         };
+        requestBody?: never;
         responses: {
             /** @description Sessão encerrada */
             204: {
                 headers: {
+                    "Set-Cookie": components["headers"]["SetRefreshCookie"];
                     [name: string]: unknown;
                 };
                 content?: never;
             };
-            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             default: components["responses"]["Error"];
         };
     };

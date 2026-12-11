@@ -84,6 +84,9 @@ paths:
       tags: [auth]
       operationId: register
       summary: Cria usuário, organização e workspace padrão
+      description: |
+        Abre a sessão: devolve o access token no corpo e o refresh token no
+        cookie `nexora_refresh` (HttpOnly, SameSite=Strict, Path=/api/v1/auth).
       security: []
       requestBody:
         required: true
@@ -93,11 +96,14 @@ paths:
       responses:
         "201":
           description: Conta criada
+          headers:
+            Set-Cookie: { $ref: "#/components/headers/SetRefreshCookie" }
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/TokenPair" }
+              schema: { $ref: "#/components/schemas/AccessToken" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
         default: { $ref: "#/components/responses/Error" }
 
   /api/v1/auth/login:
@@ -105,6 +111,10 @@ paths:
       tags: [auth]
       operationId: login
       summary: Autentica com e-mail e senha
+      description: |
+        Mesma resposta 401 (`invalid_credentials`) para e-mail inexistente,
+        senha errada ou conta desativada. Tentativas são limitadas por e-mail
+        e por IP (429 com `Retry-After`).
       security: []
       requestBody:
         required: true
@@ -114,49 +124,57 @@ paths:
       responses:
         "200":
           description: Autenticado
+          headers:
+            Set-Cookie: { $ref: "#/components/headers/SetRefreshCookie" }
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/TokenPair" }
+              schema: { $ref: "#/components/schemas/AccessToken" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
         default: { $ref: "#/components/responses/Error" }
 
   /api/v1/auth/refresh:
     post:
       tags: [auth]
       operationId: refreshToken
-      summary: Troca o refresh token por um novo par (rotação)
+      summary: Renova o access token usando o cookie de refresh (rotação)
       description: |
-        O refresh token usado é invalidado. Reutilizar um token já trocado
-        revoga toda a família de tokens (detecção de roubo).
+        O refresh token do cookie é trocado por um novo (novo `Set-Cookie`).
+        Reutilizar um token já trocado revoga toda a família de tokens
+        (detecção de roubo). Requisições com `Origin` não permitido recebem 403.
       security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/RefreshRequest" }
+      parameters:
+        - $ref: "#/components/parameters/RefreshCookie"
       responses:
         "200":
-          description: Novo par de tokens
+          description: Novo access token
+          headers:
+            Set-Cookie: { $ref: "#/components/headers/SetRefreshCookie" }
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/TokenPair" }
+              schema: { $ref: "#/components/schemas/AccessToken" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         default: { $ref: "#/components/responses/Error" }
 
   /api/v1/auth/logout:
     post:
       tags: [auth]
       operationId: logout
-      summary: Revoga a família do refresh token informado
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/RefreshRequest" }
+      summary: Encerra a sessão do cookie de refresh
+      description: |
+        Revoga a família do refresh token (se válido) e sempre apaga o cookie.
+        Não exige access token, para funcionar mesmo com ele expirado.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/RefreshCookie"
       responses:
-        "204": { description: Sessão encerrada }
-        "401": { $ref: "#/components/responses/Unauthorized" }
+        "204":
+          description: Sessão encerrada
+          headers:
+            Set-Cookie: { $ref: "#/components/headers/SetRefreshCookie" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         default: { $ref: "#/components/responses/Error" }
 
   /api/v1/me:
@@ -1011,6 +1029,12 @@ components:
       bearerFormat: JWT
 
   parameters:
+    RefreshCookie:
+      name: nexora_refresh
+      in: cookie
+      required: false
+      description: Refresh token (definido pela própria API; inacessível ao JavaScript)
+      schema: { type: string, maxLength: 256 }
     Id:
       name: id
       in: path
@@ -1030,6 +1054,13 @@ components:
       in: header
       required: false
       schema: { type: string, minLength: 8, maxLength: 128 }
+
+  headers:
+    SetRefreshCookie:
+      description: |
+        `nexora_refresh=<token>; HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth; Max-Age=...`
+        (no logout, `Max-Age=0` apaga o cookie).
+      schema: { type: string }
 
   responses:
     BadRequest:
@@ -1130,19 +1161,16 @@ components:
       properties:
         email: { type: string, format: email }
         password: { type: string, format: password, writeOnly: true }
-    RefreshRequest:
+    AccessToken:
       type: object
-      required: [refresh_token]
-      properties:
-        refresh_token: { type: string }
-    TokenPair:
-      type: object
-      required: [access_token, refresh_token, token_type, expires_in]
+      required: [access_token, token_type, expires_in, user, organization, role]
       properties:
         access_token: { type: string }
-        refresh_token: { type: string }
         token_type: { type: string, enum: [Bearer] }
         expires_in: { type: integer, description: Validade do access token em segundos }
+        user: { $ref: "#/components/schemas/User" }
+        organization: { $ref: "#/components/schemas/Organization" }
+        role: { $ref: "#/components/schemas/MemberRole" }
     User:
       type: object
       required: [id, name, email, created_at]
