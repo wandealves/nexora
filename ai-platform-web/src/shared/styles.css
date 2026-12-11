@@ -20,3 +20,43 @@
 [data-state='offline'] {
   color: #cf222e;
 }
+
+.card {
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 8px;
+  padding: 1.5rem;
+}
+
+form {
+  display: grid;
+  gap: 1rem;
+}
+
+.field {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.field input {
+  padding: 0.5rem;
+  font: inherit;
+}
+
+.field-error,
+.form-error {
+  color: #cf222e;
+}
+
+button {
+  padding: 0.5rem 1rem;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.link {
+  margin-top: 1rem;
+  border: none;
+  background: none;
+  padding: 0;
+  text-decoration: underline;
+}

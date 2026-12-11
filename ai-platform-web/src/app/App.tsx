@@ -1,35 +1,41 @@
-import { useEffect, useState } from 'react'
+import { AuthPage } from '../features/auth/AuthPage'
+import { AuthProvider } from '../features/auth/AuthProvider'
+import { useAuth } from '../features/auth/AuthContext'
 
-import { getHealth } from '../services/api-client'
+function Shell() {
+  const auth = useAuth()
 
-type ApiState = 'checking' | 'online' | 'offline'
-
-const labels: Record<ApiState, string> = {
-  checking: 'verificando…',
-  online: 'online',
-  offline: 'indisponível',
-}
-
-export function App() {
-  const [api, setApi] = useState<ApiState>('checking')
-
-  useEffect(() => {
-    const ctrl = new AbortController()
-    getHealth(ctrl.signal)
-      .then(() => setApi('online'))
-      .catch(() => {
-        if (!ctrl.signal.aborted) setApi('offline')
-      })
-    return () => ctrl.abort()
-  }, [])
+  if (auth.status === 'loading') return <p className="shell">Carregando…</p>
 
   return (
     <main className="shell">
-      <h1>Nexora</h1>
-      <p className="tagline">Build. Connect. Automate.</p>
-      <p>
-        API: <strong data-state={api}>{labels[api]}</strong>
-      </p>
+      <header>
+        <h1>Nexora</h1>
+        <p className="tagline">Build. Connect. Automate.</p>
+      </header>
+      {auth.status === 'anonymous' ? (
+        <AuthPage />
+      ) : (
+        <section className="card">
+          <p>
+            Olá, <strong>{auth.session.user.name}</strong>
+          </p>
+          <p>
+            Organização: <strong>{auth.session.organization.name}</strong>
+          </p>
+          <button type="button" onClick={() => void auth.logout()}>
+            Sair
+          </button>
+        </section>
+      )}
     </main>
+  )
+}
+
+export function App() {
+  return (
+    <AuthProvider>
+      <Shell />
+    </AuthProvider>
   )
 }
