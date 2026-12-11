@@ -7,9 +7,9 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const getWorkspace = `-- name: GetWorkspace :one
@@ -28,8 +28,8 @@ type GetWorkspaceRow struct {
 	Name        string
 	Description string
 	IsDefault   bool
-	CreatedAt   pgtype.Timestamptz
-	UpdatedAt   pgtype.Timestamptz
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 func (q *Queries) GetWorkspace(ctx context.Context, arg GetWorkspaceParams) (GetWorkspaceRow, error) {
@@ -67,8 +67,8 @@ type ListWorkspacesRow struct {
 	Name        string
 	Description string
 	IsDefault   bool
-	CreatedAt   pgtype.Timestamptz
-	UpdatedAt   pgtype.Timestamptz
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 // Consultas iniciais. Rodam dentro de db.WithTenant: o RLS filtra por

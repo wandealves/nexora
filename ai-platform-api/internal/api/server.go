@@ -7,11 +7,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wandealves/nexora/ai-platform-api/internal/api/gen"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/identity"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/httpx"
 )
 
@@ -19,27 +21,42 @@ import (
 var ErrNotImplemented = errors.New("not implemented")
 
 type Deps struct {
-	Log          *slog.Logger
-	DB           *pgxpool.Pool
-	RedisAddr    string
-	RabbitMQAddr string
+	Log            *slog.Logger
+	DB             *pgxpool.Pool
+	RedisAddr      string
+	RabbitMQAddr   string
+	Tokens         TokenVerifier
+	Identity       *identity.Handlers
+	TrustedProxies []netip.Prefix
 }
 
+// Server compõe os handlers dos módulos. Cada módulo implementa a sua parte
+// da gen.StrictServerInterface; o que falta está em stubs.go (501).
 type Server struct {
+	*identity.Handlers
 	deps Deps
 }
 
 var _ gen.StrictServerInterface = (*Server)(nil)
 
-func NewServer(d Deps) *Server { return &Server{deps: d} }
+func NewServer(d Deps) *Server { return &Server{Handlers: d.Identity, deps: d} }
 
 // Handler monta o http.Handler com rotas geradas e middlewares globais.
-func (s *Server) Handler() http.Handler {
-	strict := gen.NewStrictHandlerWithOptions(s, nil, gen.StrictHTTPServerOptions{
+func (s *Server) Handler() (http.Handler, error) {
+	public, err := publicOperations()
+	if err != nil {
+		return nil, err
+	}
+	middlewares := []gen.StrictMiddlewareFunc{authMiddleware(s.deps.Tokens, public)}
+	strict := gen.NewStrictHandlerWithOptions(s, middlewares, gen.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			httpx.WriteProblem(w, httpx.NewProblem(http.StatusBadRequest, "invalid_request", err.Error()))
 		},
 		ResponseErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
+			if errors.Is(err, errUnauthenticated) {
+				writeUnauthenticated(w)
+				return
+			}
 			if errors.Is(err, ErrNotImplemented) {
 				httpx.WriteProblem(w, httpx.NewProblem(http.StatusNotImplemented, "not_implemented", ""))
 				return
@@ -53,7 +70,8 @@ func (s *Server) Handler() http.Handler {
 			httpx.WriteProblem(w, httpx.NewProblem(http.StatusBadRequest, "invalid_request", err.Error()))
 		},
 	})
-	return httpx.Recover(s.deps.Log)(httpx.Logging(s.deps.Log)(h))
+	h = httpx.Meta(s.deps.TrustedProxies)(h)
+	return httpx.Recover(s.deps.Log)(httpx.Logging(s.deps.Log)(h)), nil
 }
 
 func (s *Server) GetHealth(context.Context, gen.GetHealthRequestObject) (gen.GetHealthResponseObject, error) {

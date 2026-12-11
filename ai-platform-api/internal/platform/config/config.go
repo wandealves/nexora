@@ -2,9 +2,13 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -15,28 +19,59 @@ type Config struct {
 	RedisAddr       string
 	RabbitMQAddr    string // host:porta, usado no readiness
 	ShutdownTimeout time.Duration
+
+	JWTPrivateKeyPEM []byte // Ed25519 PKCS#8 (JWT_PRIVATE_KEY em base64)
+	JWTKeyID         string
+	AccessTokenTTL   time.Duration
+	RefreshTokenTTL  time.Duration
+	CookieSecure     bool
+	AllowedOrigins   []string
+	TrustedProxies   []netip.Prefix
 }
 
 func Load() (Config, error) {
 	c := Config{
-		Env:             get("NEXORA_ENV", "development"),
-		HTTPAddr:        get("HTTP_ADDR", ":8080"),
-		DatabaseURL:     os.Getenv("DATABASE_URL"),
-		RedisAddr:       get("REDIS_ADDR", "localhost:6379"),
-		RabbitMQAddr:    get("RABBITMQ_ADDR", "localhost:5672"),
-		ShutdownTimeout: 15 * time.Second,
+		Env:          get("NEXORA_ENV", "development"),
+		HTTPAddr:     get("HTTP_ADDR", ":8080"),
+		DatabaseURL:  os.Getenv("DATABASE_URL"),
+		RedisAddr:    get("REDIS_ADDR", "localhost:6379"),
+		RabbitMQAddr: get("RABBITMQ_ADDR", "localhost:5672"),
+		JWTKeyID:     get("JWT_KEY_ID", "k1"),
 	}
+	var errs []error
 	if c.DatabaseURL == "" {
-		return c, errors.New("DATABASE_URL é obrigatório")
+		errs = append(errs, errors.New("DATABASE_URL é obrigatório"))
 	}
-	if v := os.Getenv("SHUTDOWN_TIMEOUT"); v != "" {
-		d, err := time.ParseDuration(v)
+
+	key := os.Getenv("JWT_PRIVATE_KEY")
+	if key == "" {
+		errs = append(errs, errors.New("JWT_PRIVATE_KEY é obrigatório (PEM Ed25519 em base64; veja `make env`)"))
+	} else if pem, err := base64.StdEncoding.DecodeString(key); err != nil {
+		errs = append(errs, fmt.Errorf("JWT_PRIVATE_KEY não é base64 válido: %w", err))
+	} else {
+		c.JWTPrivateKeyPEM = pem
+	}
+
+	c.ShutdownTimeout = duration("SHUTDOWN_TIMEOUT", 15*time.Second, &errs)
+	c.AccessTokenTTL = duration("ACCESS_TOKEN_TTL", 15*time.Minute, &errs)
+	c.RefreshTokenTTL = duration("REFRESH_TOKEN_TTL", 30*24*time.Hour, &errs)
+
+	secure, err := strconv.ParseBool(get("COOKIE_SECURE", "true"))
+	if err != nil {
+		errs = append(errs, fmt.Errorf("COOKIE_SECURE inválido: %w", err))
+	}
+	c.CookieSecure = secure
+
+	c.AllowedOrigins = list("ALLOWED_ORIGINS")
+	for _, p := range list("TRUSTED_PROXIES") {
+		prefix, err := netip.ParsePrefix(p)
 		if err != nil {
-			return c, fmt.Errorf("SHUTDOWN_TIMEOUT inválido: %w", err)
+			errs = append(errs, fmt.Errorf("TRUSTED_PROXIES: %q não é um CIDR: %w", p, err))
+			continue
 		}
-		c.ShutdownTimeout = d
+		c.TrustedProxies = append(c.TrustedProxies, prefix)
 	}
-	return c, nil
+	return c, errors.Join(errs...)
 }
 
 func get(key, def string) string {
@@ -44,4 +79,27 @@ func get(key, def string) string {
 		return v
 	}
 	return def
+}
+
+func duration(key string, def time.Duration, errs *[]error) time.Duration {
+	v := os.Getenv(key)
+	if v == "" {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		*errs = append(*errs, fmt.Errorf("%s inválido: %q", key, v))
+		return def
+	}
+	return d
+}
+
+func list(key string) []string {
+	var out []string
+	for _, v := range strings.Split(os.Getenv(key), ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }

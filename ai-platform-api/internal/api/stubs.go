@@ -85,10 +85,6 @@ func (*Server) GetConversation(context.Context, gen.GetConversationRequestObject
 	return nil, ErrNotImplemented
 }
 
-func (*Server) GetMe(context.Context, gen.GetMeRequestObject) (gen.GetMeResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
 func (*Server) GetOrganization(context.Context, gen.GetOrganizationRequestObject) (gen.GetOrganizationResponseObject, error) {
 	return nil, ErrNotImplemented
 }
@@ -153,27 +149,11 @@ func (*Server) ListWorkspaces(context.Context, gen.ListWorkspacesRequestObject) 
 	return nil, ErrNotImplemented
 }
 
-func (*Server) Login(context.Context, gen.LoginRequestObject) (gen.LoginResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) Logout(context.Context, gen.LogoutRequestObject) (gen.LogoutResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
 func (*Server) PauseAgent(context.Context, gen.PauseAgentRequestObject) (gen.PauseAgentResponseObject, error) {
 	return nil, ErrNotImplemented
 }
 
 func (*Server) PublishAgent(context.Context, gen.PublishAgentRequestObject) (gen.PublishAgentResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) RefreshToken(context.Context, gen.RefreshTokenRequestObject) (gen.RefreshTokenResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) Register(context.Context, gen.RegisterRequestObject) (gen.RegisterResponseObject, error) {
 	return nil, ErrNotImplemented
 }
 

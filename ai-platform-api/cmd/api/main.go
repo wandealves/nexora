@@ -12,7 +12,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/redis/go-redis/v9"
+
 	"github.com/wandealves/nexora/ai-platform-api/internal/api"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/identity"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/config"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/db"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/telemetry"
@@ -66,14 +69,36 @@ func run() error {
 	}
 	defer pool.Close()
 
+	priv, err := identity.ParsePrivateKeyPEM(cfg.JWTPrivateKeyPEM)
+	if err != nil {
+		return err
+	}
+	tokens, err := identity.NewTokens(cfg.JWTKeyID, priv, cfg.AccessTokenTTL)
+	if err != nil {
+		return err
+	}
+	rdb := redis.NewClient(&redis.Options{Addr: cfg.RedisAddr})
+	defer rdb.Close()
+
+	idSvc := identity.NewService(pool, tokens, identity.NewRedisLimiter(rdb, "ratelimit:"),
+		identity.Config{RefreshTTL: cfg.RefreshTokenTTL}, log)
+
+	handler, err := api.NewServer(api.Deps{
+		Log:            log,
+		DB:             pool,
+		RedisAddr:      cfg.RedisAddr,
+		RabbitMQAddr:   cfg.RabbitMQAddr,
+		Tokens:         tokens,
+		Identity:       identity.NewHandlers(idSvc, cfg.CookieSecure, cfg.AllowedOrigins),
+		TrustedProxies: cfg.TrustedProxies,
+	}).Handler()
+	if err != nil {
+		return err
+	}
+
 	srv := &http.Server{
-		Addr: cfg.HTTPAddr,
-		Handler: api.NewServer(api.Deps{
-			Log:          log,
-			DB:           pool,
-			RedisAddr:    cfg.RedisAddr,
-			RabbitMQAddr: cfg.RabbitMQAddr,
-		}).Handler(),
+		Addr:              cfg.HTTPAddr,
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		// Sem WriteTimeout global: o endpoint SSE mantém a conexão aberta.

@@ -7,6 +7,7 @@ package store
 import (
 	"database/sql/driver"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -514,8 +515,8 @@ type Agent struct {
 	Status           AgentStatus
 	CurrentVersionID *uuid.UUID
 	DraftRevision    int32
-	CreatedAt        pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 type AgentTool struct {
@@ -524,8 +525,8 @@ type AgentTool struct {
 	AgentID        uuid.UUID
 	ToolName       string
 	Config         []byte
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 type AgentVersion struct {
@@ -536,8 +537,8 @@ type AgentVersion struct {
 	Version        int32
 	Snapshot       []byte
 	Notes          string
-	PublishedAt    pgtype.Timestamptz
-	CreatedAt      pgtype.Timestamptz
+	PublishedAt    time.Time
+	CreatedAt      time.Time
 }
 
 type AiModel struct {
@@ -551,8 +552,8 @@ type AiModel struct {
 	InputPricePerMtok  pgtype.Numeric
 	OutputPricePerMtok pgtype.Numeric
 	Enabled            bool
-	CreatedAt          pgtype.Timestamptz
-	UpdatedAt          pgtype.Timestamptz
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
 }
 
 type AiProvider struct {
@@ -565,8 +566,8 @@ type AiProvider struct {
 	CredentialID   *uuid.UUID
 	TimeoutSeconds int32
 	LastTest       []byte
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 type AuditLog struct {
@@ -581,7 +582,7 @@ type AuditLog struct {
 	Outcome        string
 	Metadata       []byte
 	CorrelationID  *string
-	CreatedAt      pgtype.Timestamptz
+	CreatedAt      time.Time
 }
 
 type Checkpoint struct {
@@ -591,7 +592,7 @@ type Checkpoint struct {
 	StepSeq        int32
 	SchemaVersion  int32
 	State          []byte
-	CreatedAt      pgtype.Timestamptz
+	CreatedAt      time.Time
 }
 
 type Conversation struct {
@@ -602,9 +603,9 @@ type Conversation struct {
 	AgentID        uuid.UUID
 	Title          string
 	Status         ConversationStatus
-	LastMessageAt  pgtype.Timestamptz
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	LastMessageAt  *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 type Credential struct {
@@ -615,14 +616,14 @@ type Credential struct {
 	KeyID          string
 	Nonce          []byte
 	Ciphertext     []byte
-	RevokedAt      pgtype.Timestamptz
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	RevokedAt      *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 type EngineProcessedCommand struct {
 	CommandID   uuid.UUID
-	ProcessedAt pgtype.Timestamptz
+	ProcessedAt time.Time
 }
 
 type ExecutionStep struct {
@@ -636,18 +637,18 @@ type ExecutionStep struct {
 	Model          *string
 	ToolName       *string
 	ErrorCode      *string
-	StartedAt      pgtype.Timestamptz
-	FinishedAt     pgtype.Timestamptz
-	CreatedAt      pgtype.Timestamptz
+	StartedAt      *time.Time
+	FinishedAt     *time.Time
+	CreatedAt      time.Time
 }
 
 type Membership struct {
 	OrganizationID uuid.UUID
 	UserID         uuid.UUID
 	Role           MemberRole
-	BlockedAt      pgtype.Timestamptz
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	BlockedAt      *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 type Memory struct {
@@ -663,9 +664,9 @@ type Memory struct {
 	Source         string
 	Confidence     float32
 	Sensitivity    MemorySensitivity
-	ExpiresAt      pgtype.Timestamptz
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	ExpiresAt      *time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 type Message struct {
@@ -679,15 +680,15 @@ type Message struct {
 	ToolCallID     *string
 	RunID          *uuid.UUID
 	CorrelationID  *string
-	CreatedAt      pgtype.Timestamptz
+	CreatedAt      time.Time
 }
 
 type Organization struct {
 	ID        uuid.UUID
 	Name      string
 	Slug      string
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 type RefreshToken struct {
@@ -696,10 +697,10 @@ type RefreshToken struct {
 	UserID         uuid.UUID
 	FamilyID       uuid.UUID
 	TokenHash      []byte
-	ExpiresAt      pgtype.Timestamptz
+	ExpiresAt      time.Time
 	ReplacedBy     *uuid.UUID
-	RevokedAt      pgtype.Timestamptz
-	CreatedAt      pgtype.Timestamptz
+	RevokedAt      *time.Time
+	CreatedAt      time.Time
 }
 
 type Task struct {
@@ -711,8 +712,8 @@ type Task struct {
 	Title          string
 	Input          string
 	Result         *string
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 type TaskExecution struct {
@@ -726,8 +727,8 @@ type TaskExecution struct {
 	IdempotencyKey string
 	Limits         []byte
 	LeaseOwner     *string
-	LeaseUntil     pgtype.Timestamptz
-	Deadline       pgtype.Timestamptz
+	LeaseUntil     *time.Time
+	Deadline       *time.Time
 	ResumeCount    int32
 	InputTokens    int64
 	OutputTokens   int64
@@ -735,10 +736,10 @@ type TaskExecution struct {
 	ErrorCode      *string
 	ErrorMessage   *string
 	CorrelationID  string
-	CreatedAt      pgtype.Timestamptz
-	StartedAt      pgtype.Timestamptz
-	FinishedAt     pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	CreatedAt      time.Time
+	StartedAt      *time.Time
+	FinishedAt     *time.Time
+	UpdatedAt      time.Time
 }
 
 type ToolExecution struct {
@@ -754,7 +755,7 @@ type ToolExecution struct {
 	Ok                *bool
 	ErrorCode         *string
 	DurationMs        *int32
-	CreatedAt         pgtype.Timestamptz
+	CreatedAt         time.Time
 }
 
 type UsageRecord struct {
@@ -771,7 +772,7 @@ type UsageRecord struct {
 	CostUsd        pgtype.Numeric
 	Estimated      bool
 	CompensatesID  *uuid.UUID
-	CreatedAt      pgtype.Timestamptz
+	CreatedAt      time.Time
 }
 
 type User struct {
@@ -779,9 +780,9 @@ type User struct {
 	Name         string
 	Email        string
 	PasswordHash string
-	DisabledAt   pgtype.Timestamptz
-	CreatedAt    pgtype.Timestamptz
-	UpdatedAt    pgtype.Timestamptz
+	DisabledAt   *time.Time
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 type Workspace struct {
@@ -791,6 +792,6 @@ type Workspace struct {
 	Name           string
 	Description    string
 	IsDefault      bool
-	CreatedAt      pgtype.Timestamptz
-	UpdatedAt      pgtype.Timestamptz
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
