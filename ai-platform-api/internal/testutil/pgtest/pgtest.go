@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -79,25 +80,21 @@ func Migrate(t testing.TB, dbURL, cmd string) {
 	}
 }
 
-// RoleURL habilita LOGIN para uma role da aplicação com uma senha de teste e
-// devolve a URL de conexão com ela no mesmo banco.
+// RoleURL devolve uma URL que conecta com o usuário administrativo e assume
+// a role da aplicação na abertura da sessão (equivalente a SET ROLE). O RLS
+// passa a valer como para a role real, sem alterar senha nem LOGIN da role.
+// Roles são do cluster inteiro: mexer nelas afetaria outros bancos (por
+// exemplo, o do docker compose).
 func RoleURL(t testing.TB, dbURL, role string) string {
 	t.Helper()
-	ctx := context.Background()
-	conn, err := pgx.Connect(ctx, dbURL)
-	if err != nil {
-		t.Fatalf("conectar: %v", err)
-	}
-	defer conn.Close(ctx)
-	const pass = "test-only-password"
-	if _, err := conn.Exec(ctx, "ALTER ROLE "+pgx.Identifier{role}.Sanitize()+" LOGIN PASSWORD '"+pass+"'"); err != nil {
-		t.Fatalf("habilitar role %s: %v", role, err)
-	}
 	u, err := url.Parse(dbURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.User = url.UserPassword(role, pass)
+	q := u.Query()
+	q.Set("options", "-c role="+role)
+	// O parser do pgx não converte "+" em espaço: o espaço vai como %20.
+	u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20")
 	return u.String()
 }
 

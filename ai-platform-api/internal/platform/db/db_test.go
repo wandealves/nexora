@@ -36,6 +36,15 @@ func setup(t *testing.T) (*pgxpool.Pool, fixture) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+
+	var role string
+	var superuser bool
+	if err := pool.QueryRow(ctx, `SELECT current_user, rolsuper FROM pg_roles WHERE rolname = current_user`).Scan(&role, &superuser); err != nil {
+		t.Fatal(err)
+	}
+	if role != "nexora_api" || superuser {
+		t.Fatalf("pool deveria rodar como nexora_api sem superusuário; veio %s (superuser=%v)", role, superuser)
+	}
 	return pool, f
 }
 
