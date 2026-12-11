@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API (Go)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai-platform-api
+    services:
+      postgres:
+        image: pgvector/pgvector:1.0.0-pg19
+        env:
+          POSTGRES_USER: nexora
+          POSTGRES_PASSWORD: nexora
+          POSTGRES_DB: nexora
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nexora -d nexora"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://nexora:nexora@localhost:5432/nexora?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: ai-platform-api/go.mod
+          cache-dependency-path: ai-platform-api/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Lint do OpenAPI
+        run: npx -y @redocly/cli@2.91.0 lint api/openapi.yaml --config api/redocly.yaml
+      - name: Código gerado atualizado
+        run: |
+          go generate ./...
+          git diff --exit-code -- internal
+      - run: go vet ./...
+      - run: go test -count=1 ./...
+
+  engine:
+    name: Engine (Python)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai-agent-engine
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          version: "0.13.14"
+          working-directory: ai-agent-engine
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy app tests
+      - run: uv run pytest
+
+  web:
+    name: Web (React)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai-platform-web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: ai-platform-web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: ai-platform-web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Tipos da API atualizados
+        run: |
+          pnpm gen:api
+          git diff --exit-code -- src/services/api-types.ts
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build

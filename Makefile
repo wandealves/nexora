@@ -1,0 +1,53 @@
+# Comandos do monorepo. Rode `make help` para a lista.
+
+COMPOSE   := docker compose --env-file .env -f infrastructure/compose/compose.yaml
+PROFILES  ?=
+UV        := uv
+PNPM      := pnpm
+TEST_DATABASE_URL ?= postgres://nexora:$(shell grep -E '^POSTGRES_PASSWORD=' .env 2>/dev/null | cut -d= -f2-)@localhost:$(or $(POSTGRES_PORT),5432)/nexora?sslmode=disable
+
+.PHONY: help env up down logs ps migrate gen gen-check lint test test-api test-engine test-web
+
+help: ## Lista os comandos
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
+
+env: ## Cria o .env a partir do .env.example, se não existir
+	@test -f .env || (cp .env.example .env && echo ".env criado a partir de .env.example: troque as senhas")
+
+up: env ## Sobe todo o ambiente (PROFILES=ollama para incluir o Ollama)
+	$(COMPOSE) $(if $(PROFILES),--profile $(PROFILES)) up -d --build --wait
+
+down: ## Derruba o ambiente (mantém os volumes)
+	$(COMPOSE) --profile ollama down
+
+logs: ## Acompanha os logs
+	$(COMPOSE) logs -f
+
+ps: ## Estado dos serviços
+	$(COMPOSE) ps
+
+migrate: ## Aplica as migrações no Postgres do compose
+	$(COMPOSE) run --rm migrate up
+
+gen: ## Regenera código a partir do OpenAPI e das queries
+	cd ai-platform-api && go generate ./...
+	cd ai-platform-web && $(PNPM) gen:api
+
+gen-check: gen ## Falha se o código gerado estiver desatualizado
+	git diff --exit-code -- ai-platform-api/internal ai-platform-web/src/services/api-types.ts
+
+lint: ## Lint de todos os projetos
+	cd ai-platform-api && go vet ./... && npx -y @redocly/cli@2.91.0 lint api/openapi.yaml --config api/redocly.yaml
+	cd ai-agent-engine && $(UV) run ruff check . && $(UV) run ruff format --check . && $(UV) run mypy app tests
+	cd ai-platform-web && $(PNPM) lint && $(PNPM) typecheck
+
+test: test-api test-engine test-web ## Testes de todos os projetos
+
+test-api: ## Testes Go (integração usa o Postgres do compose)
+	cd ai-platform-api && TEST_DATABASE_URL='$(TEST_DATABASE_URL)' go test ./...
+
+test-engine: ## Testes do engine
+	cd ai-agent-engine && $(UV) run pytest
+
+test-web: ## Testes do frontend
+	cd ai-platform-web && $(PNPM) test
