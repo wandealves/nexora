@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from psycopg_pool import AsyncConnectionPool
 from redis.asyncio import Redis
 
+from app.memory.embeddings import Embeddings
 from app.runtime.consumer import CommandConsumer
 from app.runtime.events import EventPublisher
 from app.runtime.worker import RunWorker
@@ -13,6 +14,9 @@ from app.security.credentials import Keyring
 from app.security.egress import EgressPolicy
 from app.settings import Settings
 from app.store import Store
+from app.tools.http_get import default_client_factory
+from app.tools.registry import DEFINITIONS, build_tools
+from app.tools.runtime import ToolRuntime
 
 
 @dataclass
@@ -43,6 +47,12 @@ async def start_runtime(settings: Settings) -> Runtime:
     await pool.open(wait=True, timeout=10)
     redis = Redis.from_url(str(settings.redis_url))
     store = Store(pool)
+    tools = build_tools(
+        store=store,
+        embeddings=Embeddings(settings.embeddings_url, settings.embeddings_model),
+        http_client=default_client_factory(DEFINITIONS["http_get"].timeout_seconds),
+        memory_min_score=settings.memory_min_score,
+    )
     worker = RunWorker(
         store=store,
         events=EventPublisher(
@@ -56,6 +66,7 @@ async def start_runtime(settings: Settings) -> Runtime:
         worker_id=settings.worker_id,
         lease_seconds=settings.lease_seconds,
         heartbeat_seconds=settings.heartbeat_seconds,
+        tools=ToolRuntime(tools, redis),
     )
     consumer = CommandConsumer(
         url=settings.rabbitmq_url,

@@ -27,6 +27,7 @@ class AcquiredRun:
     previous_status: RunStatus
     resume_count: int
     conversation_id: UUID | None
+    task_id: UUID | None
     agent_version_id: UUID
     deadline: datetime | None
     input_tokens: int
@@ -58,6 +59,33 @@ class CredentialRow:
     key_id: str
     nonce: bytes
     ciphertext: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class MemoryHit:
+    id: UUID
+    content: str
+    source: str
+    created_at: datetime
+    score: float
+
+
+@dataclass(frozen=True, slots=True)
+class OpenStep:
+    type: str
+    tool_name: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ToolExecution:
+    run_id: UUID
+    tool_name: str
+    tool_version: str
+    arguments: dict[str, Any]
+    summary: str
+    ok: bool
+    error_code: str | None
+    duration_ms: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,8 +156,8 @@ class Store:
                            AND t.resume_count < %(max_resumes)s))
                   AND (t.deadline IS NULL OR t.deadline > now())
                 RETURNING prev.status AS previous_status, t.resume_count, t.conversation_id,
-                          t.agent_version_id, t.deadline, t.input_tokens, t.output_tokens,
-                          t.cost_usd, t.correlation_id
+                          t.task_id, t.agent_version_id, t.deadline, t.input_tokens,
+                          t.output_tokens, t.cost_usd, t.correlation_id
                 """,
                 {
                     "id": run_id,
@@ -145,6 +173,7 @@ class Store:
             previous_status=RunStatus(row["previous_status"]),
             resume_count=row["resume_count"],
             conversation_id=row["conversation_id"],
+            task_id=row["task_id"],
             agent_version_id=row["agent_version_id"],
             deadline=row["deadline"],
             input_tokens=row["input_tokens"],
@@ -275,22 +304,40 @@ class Store:
         assert row is not None
         return MessageRow(**row)
 
+    # ------------------------------------------------------------ tarefa
+
+    async def task_input(self, sec: SecurityContext, task_id: UUID) -> str | None:
+        async with self.tenant(sec) as conn:
+            cur = await conn.execute("SELECT input FROM tasks WHERE id = %s", (task_id,))
+            row = await cur.fetchone()
+        return row["input"] if row else None
+
+    async def set_task_result(self, sec: SecurityContext, task_id: UUID, result: str) -> None:
+        async with self.tenant(sec) as conn:
+            await conn.execute("UPDATE tasks SET result = %s WHERE id = %s", (result, task_id))
+
     # ------------------------------------------------- steps e checkpoint
 
     async def start_step(
-        self, sec: SecurityContext, run_id: UUID, *, type: str, model: str | None
+        self,
+        sec: SecurityContext,
+        run_id: UUID,
+        *,
+        type: str,
+        model: str | None = None,
+        tool_name: str | None = None,
     ) -> tuple[UUID, int]:
         async with self.tenant(sec) as conn:
             cur = await conn.execute(
                 """
                 INSERT INTO execution_steps (organization_id, owner_user_id, run_id, seq, type,
-                                             status, model, started_at)
+                                             status, model, tool_name, started_at)
                 VALUES (%s, %s, %s,
                         (SELECT coalesce(max(seq), 0) + 1 FROM execution_steps WHERE run_id = %s),
-                        %s, 'running', %s, now())
+                        %s, 'running', %s, %s, now())
                 RETURNING id, seq
                 """,
-                (sec.organization_id, sec.owner_user_id, run_id, run_id, type, model),
+                (sec.organization_id, sec.owner_user_id, run_id, run_id, type, model, tool_name),
             )
             row = await cur.fetchone()
         assert row is not None
@@ -304,14 +351,37 @@ class Store:
         *,
         error_code: str | None = None,
         checkpoint: tuple[UUID, int, dict[str, Any]] | None = None,
+        tool: ToolExecution | None = None,
     ) -> None:
-        """Fecha o Step e grava o checkpoint na mesma transação (spec, 12.1)."""
+        """Fecha o Step e grava checkpoint e tool_execution na mesma transação (12.1)."""
         async with self.tenant(sec) as conn:
             await conn.execute(
                 "UPDATE execution_steps SET status = %s, error_code = %s, finished_at = now()"
                 " WHERE id = %s",
                 (status.value, error_code, step_id),
             )
+            if tool is not None:
+                await conn.execute(
+                    """
+                    INSERT INTO tool_executions (organization_id, owner_user_id, run_id, step_id,
+                      tool_name, tool_version, arguments_redacted, result_summary, ok,
+                      error_code, duration_ms)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        sec.organization_id,
+                        sec.owner_user_id,
+                        tool.run_id,
+                        step_id,
+                        tool.tool_name,
+                        tool.tool_version,
+                        Jsonb(tool.arguments),
+                        tool.summary,
+                        tool.ok,
+                        tool.error_code,
+                        tool.duration_ms,
+                    ),
+                )
             if checkpoint is not None:
                 run_id, seq, state = checkpoint
                 await conn.execute(
@@ -323,14 +393,18 @@ class Store:
                     (sec.organization_id, sec.owner_user_id, run_id, seq, Jsonb(state)),
                 )
 
-    async def fail_open_steps(self, sec: SecurityContext, run_id: UUID, code: str) -> None:
+    async def fail_open_steps(
+        self, sec: SecurityContext, run_id: UUID, code: str
+    ) -> list[OpenStep]:
         """Steps que ficaram em 'running' após uma queda do worker (spec, 12.3)."""
         async with self.tenant(sec) as conn:
-            await conn.execute(
+            cur = await conn.execute(
                 "UPDATE execution_steps SET status = 'failed', error_code = %s, finished_at = now()"
-                " WHERE run_id = %s AND status = 'running'",
+                " WHERE run_id = %s AND status = 'running' RETURNING type::text AS type, tool_name",
                 (code, run_id),
             )
+            rows = await cur.fetchall()
+        return [OpenStep(**r) for r in rows]
 
     async def load_checkpoint(self, sec: SecurityContext, run_id: UUID) -> dict[str, Any] | None:
         async with self.tenant(sec) as conn:
@@ -383,6 +457,87 @@ class Store:
                 " output_tokens = output_tokens + %s, cost_usd = cost_usd + %s WHERE id = %s",
                 (input_tokens, output_tokens, cost_usd, run_id),
             )
+
+    async def org_month_spend(self, sec: SecurityContext) -> tuple[Decimal | None, Decimal]:
+        """Limite mensal e gasto do mês (UTC) da organização inteira."""
+        async with self.tenant(sec) as conn:
+            cur = await conn.execute("SELECT budget, spent FROM org_month_spend()")
+            row = await cur.fetchone()
+        if row is None:
+            return None, Decimal(0)
+        return row["budget"], row["spent"]
+
+    # ------------------------------------------------------------ memórias
+
+    async def search_memories(
+        self,
+        sec: SecurityContext,
+        *,
+        agent_id: UUID,
+        vector: str,
+        limit: int,
+        min_score: float,
+    ) -> list[MemoryHit]:
+        """Memórias do usuário e do agente; o filtro de dono vem antes da similaridade."""
+        async with self.tenant(sec) as conn:
+            cur = await conn.execute(
+                """
+                SELECT id, content, source, created_at, score FROM (
+                  SELECT id, content, source, created_at,
+                         1 - (embedding <=> %(v)s::vector) AS score
+                  FROM memories
+                  WHERE organization_id = %(org)s AND owner_user_id = %(user)s
+                    AND (agent_id IS NULL OR agent_id = %(agent)s)
+                    AND embedding IS NOT NULL
+                    AND (expires_at IS NULL OR expires_at > now())
+                  ORDER BY embedding <=> %(v)s::vector
+                  LIMIT %(limit)s
+                ) m WHERE score >= %(min)s
+                """,
+                {
+                    "v": vector,
+                    "org": sec.organization_id,
+                    "user": sec.owner_user_id,
+                    "agent": agent_id,
+                    "limit": limit,
+                    "min": min_score,
+                },
+            )
+            rows = await cur.fetchall()
+        return [MemoryHit(**r) for r in rows]
+
+    async def save_memory(
+        self,
+        sec: SecurityContext,
+        *,
+        agent_id: UUID,
+        content: str,
+        content_hash: bytes,
+        vector: str,
+        embedding_model: str,
+        source: str,
+    ) -> bool:
+        """Grava; False se o mesmo conteúdo já existia no escopo (reexecução segura)."""
+        async with self.tenant(sec) as conn:
+            cur = await conn.execute(
+                """
+                INSERT INTO memories (organization_id, owner_user_id, agent_id, type, content,
+                  content_hash, embedding, embedding_model, source, confidence, sensitivity)
+                VALUES (%s, %s, %s, 'semantic', %s, %s, %s::vector, %s, %s, 0.8, 'internal')
+                ON CONFLICT DO NOTHING RETURNING id
+                """,
+                (
+                    sec.organization_id,
+                    sec.owner_user_id,
+                    agent_id,
+                    content,
+                    content_hash,
+                    vector,
+                    embedding_model,
+                    source,
+                ),
+            )
+            return await cur.fetchone() is not None
 
     # ----------------------------------------------------------- auditoria
 

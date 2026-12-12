@@ -15,11 +15,14 @@ from app.contracts import (
     ProviderError,
     ProviderRateLimited,
     ProviderUnavailable,
+    RiskLevel,
     Role,
     StreamChunk,
+    ToolCallRequest,
+    ToolDefinition,
 )
 from app.providers import ProviderConfig, make_provider, stream_with_retry
-from app.providers.base import ResponseTooLarge
+from app.providers.base import INVALID_ARGUMENTS_KEY, ResponseTooLarge
 
 REQ = ChatRequest(
     model="m",
@@ -243,3 +246,159 @@ async def test_no_retry_for_non_retryable_or_after_text() -> None:
     with pytest.raises(ProviderUnavailable):
         await _collect(stream_with_retry(mid, REQ, sleep=sleep))
     assert mid.calls == 1
+
+
+# ------------------------------------------------------------ ferramentas
+
+TOOL = ToolDefinition(
+    name="current_time",
+    version="1",
+    description="Hora atual",
+    input_schema={"type": "object", "properties": {"timezone": {"type": "string"}}},
+    risk=RiskLevel.READ,
+    idempotent=True,
+)
+TOOL_REQ = ChatRequest(
+    model="m",
+    messages=[
+        ChatMessage(role=Role.USER, content="que horas são?"),
+        ChatMessage(
+            role=Role.ASSISTANT,
+            content=None,
+            tool_calls=[
+                ToolCallRequest(id="c0", name="current_time", arguments={"timezone": "UTC"})
+            ],
+        ),
+        ChatMessage(role=Role.TOOL, content="10h", tool_call_id="c0", name="current_time"),
+    ],
+    tools=[TOOL],
+    timeout_seconds=5,
+)
+
+
+async def test_openai_assembles_fragmented_tool_calls() -> None:
+    seen: list[httpx.Request] = []
+    raw = _sse(
+        {"choices": [{"delta": {"content": "Vou ver."}, "finish_reason": None}]},
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "call_a",
+                                "type": "function",
+                                "function": {"name": "current_", "arguments": '{"time'},
+                            }
+                        ]
+                    }
+                }
+            ]
+        },
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "function": {"name": "time", "arguments": 'zone": "UTC"}'},
+                            },
+                            {"index": 1, "id": "call_b", "function": {"name": "current_time"}},
+                        ]
+                    }
+                }
+            ]
+        },
+        {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]},
+        {"choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 4}},
+        "[DONE]",
+    )
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req)
+        return httpx.Response(200, content=raw)
+
+    chunks = await _collect(_provider("openai_compatible", handler).stream(TOOL_REQ))
+    calls = [c for chunk in chunks for c in chunk.tool_calls or []]
+    assert [(c.id, c.name, c.arguments) for c in calls] == [
+        ("call_a", "current_time", {"timezone": "UTC"}),
+        ("call_b", "current_time", {}),
+    ]
+    # As chamadas vêm depois do texto e do uso.
+    assert chunks[-1].tool_calls and chunks[0].delta_text == "Vou ver."
+    assert any(c.finish_reason == FinishReason.TOOL_CALLS for c in chunks)
+
+    body = json.loads(seen[0].content)
+    assert body["tools"] == [
+        {
+            "type": "function",
+            "function": {
+                "name": "current_time",
+                "description": "Hora atual",
+                "parameters": TOOL.input_schema,
+            },
+        }
+    ]
+    assistant, tool = body["messages"][1], body["messages"][2]
+    assert assistant["content"] is None
+    assert assistant["tool_calls"][0]["function"] == {
+        "name": "current_time",
+        "arguments": '{"timezone": "UTC"}',
+    }
+    assert tool == {"role": "tool", "tool_call_id": "c0", "content": "10h"}
+
+
+async def test_openai_invalid_tool_arguments_become_rejectable() -> None:
+    raw = _sse(
+        {
+            "choices": [
+                {
+                    "delta": {
+                        "tool_calls": [
+                            {"index": 0, "id": "x", "function": {"name": "t", "arguments": "{nao"}}
+                        ]
+                    },
+                    "finish_reason": "tool_calls",
+                }
+            ]
+        },
+        "[DONE]",
+    )
+    chunks = await _collect(
+        _provider("openai_compatible", lambda r: httpx.Response(200, content=raw)).stream(REQ)
+    )
+    call = chunks[-1].tool_calls[0]  # type: ignore[index]
+    assert INVALID_ARGUMENTS_KEY in call.arguments
+
+
+async def test_ollama_tool_calls_and_tool_messages() -> None:
+    seen: list[httpx.Request] = []
+    lines = [
+        {"message": {"role": "assistant", "content": "", "tool_calls": [
+            {"function": {"name": "current_time", "arguments": {"timezone": "UTC"}}}
+        ]}, "done": False},
+        {"message": {"content": ""}, "done": True, "done_reason": "stop",
+         "prompt_eval_count": 7, "eval_count": 2},
+    ]  # fmt: skip
+    raw = b"".join(json.dumps(line).encode() + b"\n" for line in lines)
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req)
+        return httpx.Response(200, content=raw)
+
+    chunks = await _collect(_provider("ollama", handler).stream(TOOL_REQ))
+    calls = chunks[-1].tool_calls
+    assert calls is not None
+    assert (calls[0].id, calls[0].name, calls[0].arguments) == (
+        "call_0",
+        "current_time",
+        {"timezone": "UTC"},
+    )
+    body = json.loads(seen[0].content)
+    assert body["tools"][0]["function"]["name"] == "current_time"
+    assert body["messages"][1]["tool_calls"] == [
+        {"function": {"name": "current_time", "arguments": {"timezone": "UTC"}}}
+    ]
+    assert body["messages"][2] == {"role": "tool", "content": "10h", "tool_name": "current_time"}

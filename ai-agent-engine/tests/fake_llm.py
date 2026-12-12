@@ -7,6 +7,13 @@ O comportamento vem do nome do modelo:
 - `fake-no-usage`: não informa `usage`.
 - `fake-500`: sempre 500. `fake-429`: sempre 429 com Retry-After: 0.
 - `fake-mid-error`: emite texto e depois interrompe com erro.
+- `fake-tools`: usa as ferramentas oferecidas conforme a mensagem ("lembre"
+  → memory_save, "lembra"/"memória" → memory_search, "hora" →
+  current_time) e responde com o resultado.
+
+`POST /api/embed` imita o Ollama com embeddings determinísticos de 1024
+dimensões (tests/fake_embeddings.py), para testar memórias sem baixar o
+bge-m3.
 
 Rodar à mão: `uv run python -m tests.fake_llm --port 8099` e cadastrar o
 provedor com base_url http://<host>:8099/v1 (o host:porta precisa estar em
@@ -21,6 +28,8 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+
+from tests.fake_embeddings import fake_vector
 
 app = FastAPI()
 # Registro das requisições recebidas, para os testes conferirem o que chegou.
@@ -37,6 +46,7 @@ async def models() -> dict[str, Any]:
         "fake-no-usage",
         "fake-500",
         "fake-429",
+        "fake-tools",
     ]
     return {"data": [{"id": n, "object": "model"} for n in names]}
 
@@ -53,6 +63,43 @@ def _finish(reason: str) -> bytes:
     return _event({"choices": [{"index": 0, "delta": {}, "finish_reason": reason}]})
 
 
+@app.post("/api/embed")
+async def embed(request: Request) -> dict[str, Any]:
+    body = await request.json()
+    inputs = body.get("input") or []
+    inputs = [inputs] if isinstance(inputs, str) else inputs
+    return {"model": body.get("model"), "embeddings": [fake_vector(str(t)) for t in inputs]}
+
+
+def _tool_call(name: str, arguments: dict[str, Any]) -> bytes:
+    raw = json.dumps(arguments, ensure_ascii=False)
+    half = len(raw) // 2
+    first = {"index": 0, "id": f"call_{name}", "type": "function",
+             "function": {"name": name, "arguments": raw[:half]}}  # fmt: skip
+    rest = {"index": 0, "function": {"arguments": raw[half:]}}
+    return _event({"choices": [{"index": 0, "delta": {"tool_calls": [first]}}]}) + _event(
+        {"choices": [{"index": 0, "delta": {"tool_calls": [rest]}}]}
+    )
+
+
+def _plan_tools(messages: list[dict[str, Any]], offered: set[str]) -> tuple[str, Any]:
+    """Próximo passo do fake-tools: ("text", texto) ou ("tool", (nome, argumentos))."""
+    last = messages[-1] if messages else {}
+    if last.get("role") == "tool":
+        content = str(last.get("content") or "")
+        body = content.split(">", 1)[-1].rsplit("</untrusted", 1)[0].strip()
+        return "text", f"Resultado da ferramenta: {body[:300]}"
+    text = str(last.get("content") or "")
+    lower = text.lower()
+    if "lembre" in lower and "memory_save" in offered:
+        return "tool", ("memory_save", {"content": text})
+    if ("lembra" in lower or "memória" in lower) and "memory_search" in offered:
+        return "tool", ("memory_search", {"query": text})
+    if "hora" in lower and "current_time" in offered:
+        return "tool", ("current_time", {"timezone": "America/Sao_Paulo"})
+    return "text", f"Você disse: {text}"
+
+
 @app.post("/v1/chat/completions")
 async def chat(request: Request) -> Response:
     body = await request.json()
@@ -65,7 +112,9 @@ async def chat(request: Request) -> Response:
             {"error": {"message": "limite"}}, status_code=429, headers={"Retry-After": "0"}
         )
     messages = body.get("messages", [])
-    last = messages[-1]["content"] if messages else ""
+    last = (messages[-1].get("content") or "") if messages else ""
+    offered = {t["function"]["name"] for t in body.get("tools") or []}
+    plan = _plan_tools(messages, offered) if model == "fake-tools" else ("text", "")
     continuing = model == "fake-length" and any(m["role"] == "assistant" for m in messages[-2:])
 
     async def gen() -> AsyncIterator[bytes]:
@@ -74,6 +123,16 @@ async def chat(request: Request) -> Response:
             reason = "stop" if continuing else "length"
         elif model == "fake-very-slow":  # ~15 s: dá tempo de parar ou derrubar o engine
             parts = [f"parte {i}. " for i in range(1, 31)]
+            reason = "stop"
+        elif plan[0] == "tool":
+            yield _delta("Vou consultar uma ferramenta.")
+            yield _tool_call(*plan[1])
+            yield _finish("tool_calls")
+            yield _event({"choices": [], "usage": {"prompt_tokens": 50, "completion_tokens": 10}})
+            yield b"data: [DONE]\n\n"
+            return
+        elif model == "fake-tools":
+            parts = [plan[1]]
             reason = "stop"
         else:
             parts = ["Você ", "disse: ", last]
@@ -87,7 +146,7 @@ async def chat(request: Request) -> Response:
             return
         yield _finish(reason)
         if model != "fake-no-usage":
-            prompt = sum(len(m.get("content", "")) for m in messages) // 4
+            prompt = sum(len(m.get("content") or "") for m in messages) // 4
             out = sum(len(p) for p in parts) // 4
             yield _event(
                 {"choices": [], "usage": {"prompt_tokens": prompt, "completion_tokens": out}}

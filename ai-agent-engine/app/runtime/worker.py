@@ -1,10 +1,14 @@
-"""Execução de um Run de conversa (spec, seções 6, 7, 12 e 13).
+"""Execução de um Run de conversa ou de tarefa (spec, seções 6, 7, 12 e 13).
 
-Nesta etapa o loop não tem ferramentas: monta o contexto, chama o modelo com
-streaming (pedindo continuação uma vez se a resposta for cortada por
-tamanho), grava consumo, checkpoint e a mensagem do assistente, e faz a
-transição final por compare-and-set. Ferramentas e memórias entram na
-fatia 5.
+Loop da seção 7: monta o contexto, chama o modelo com streaming e, se ele
+pedir ferramentas, executa cada uma num Step próprio (em sequência) e chama
+o modelo de novo com os resultados. Se a resposta for cortada por tamanho,
+pede continuação uma vez. O checkpoint de cada Step guarda as mensagens do
+Run, para uma retomada continuar do ponto certo. A transição final é feita
+por compare-and-set.
+
+As mensagens de ferramenta ficam só no checkpoint e em tool_executions; a
+conversa guarda a resposta final (o que o usuário viu).
 """
 
 import asyncio
@@ -38,17 +42,25 @@ from app.contracts import (
     SecurityContext,
     StepStatus,
     TimedOut,
+    ToolCallRequest,
+    ToolDefinition,
+    ToolErrorLimit,
+    UnsafeResume,
     Usage,
 )
 from app.providers import ProviderConfig, StreamingProvider, make_provider, stream_with_retry
 from app.providers.base import ProviderType
+from app.providers.circuit import CircuitBreaker
 from app.runtime import context_builder
+from app.runtime.budget import OrgBudget
 from app.runtime.commands import RunStartCommand
 from app.runtime.events import EventPublisher
 from app.security.credentials import CredentialUnavailable, Keyring
 from app.security.egress import EgressPolicy
 from app.snapshot import AgentSnapshot, SnapshotModel
-from app.store import ModelRow, Store
+from app.store import ModelRow, Store, ToolExecution
+from app.tools.base import ToolContext
+from app.tools.runtime import ToolRuntime
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +68,9 @@ DELTA_FLUSH_SECONDS = 0.05
 CANCEL_POLL_SECONDS = 0.25
 CONTINUE_PROMPT = "Continue exatamente de onde parou, sem repetir o que já escreveu."
 MTOK = Decimal(1_000_000)
+# Erros de ferramenta seguidos que encerram o Run (spec, seção 7).
+MAX_CONSECUTIVE_TOOL_ERRORS = 3
+SEGMENT_SEPARATOR = "\n\n"
 
 
 class ModelUnavailable(EngineError):
@@ -99,6 +114,49 @@ class _Target:
     api_key: str | None
 
 
+@dataclass
+class _LoopState:
+    """Estado do loop, salvo no checkpoint de cada Step."""
+
+    turns: list[ChatMessage] = field(default_factory=list)
+    iterations: int = 0
+    tool_calls: int = 0
+    tool_errors: int = 0
+    continued: bool = False
+
+    @classmethod
+    def load(cls, state: dict[str, Any]) -> _LoopState:
+        return cls(
+            turns=[ChatMessage.model_validate(m) for m in state.get("turns") or []],
+            iterations=int(state.get("iterations") or 0),
+            tool_calls=int(state.get("tool_calls") or 0),
+            tool_errors=int(state.get("tool_errors") or 0),
+            continued=bool(state.get("continued")),
+        )
+
+    def dump(self, output: str, done: bool) -> dict[str, Any]:
+        return {
+            "output": output,
+            "done": done,
+            "iterations": self.iterations,
+            "tool_calls": self.tool_calls,
+            "tool_errors": self.tool_errors,
+            "continued": self.continued,
+            "turns": [m.model_dump(mode="json", exclude_defaults=True) for m in self.turns],
+        }
+
+    def pending_calls(self) -> list[ToolCallRequest]:
+        """Ferramentas pedidas pelo último passo do modelo que ainda não têm resultado."""
+        for i in range(len(self.turns) - 1, -1, -1):
+            m = self.turns[i]
+            if m.role == Role.ASSISTANT and m.tool_calls:
+                answered = {t.tool_call_id for t in self.turns[i + 1 :] if t.role == Role.TOOL}
+                return [c for c in m.tool_calls if c.id not in answered]
+            if m.role == Role.ASSISTANT:
+                return []
+        return []
+
+
 class RunWorker:
     def __init__(
         self,
@@ -111,8 +169,12 @@ class RunWorker:
         worker_id: str,
         lease_seconds: int,
         heartbeat_seconds: float,
+        tools: ToolRuntime | None = None,
+        breaker: CircuitBreaker | None = None,
+        budget: OrgBudget | None = None,
         provider_factory: ProviderFactory = make_provider,
         retry_base_delay: float = 1.0,
+        tool_poll_seconds: float = CANCEL_POLL_SECONDS,
     ) -> None:
         self._store = store
         self._events = events
@@ -122,14 +184,21 @@ class RunWorker:
         self._worker_id = worker_id
         self._lease = lease_seconds
         self._heartbeat = heartbeat_seconds
+        self._tools = tools or ToolRuntime({}, redis)
+        self._breaker = breaker or CircuitBreaker(redis)
+        self._budget = budget or OrgBudget(redis)
         self._provider_factory = provider_factory
         self._retry_base_delay = retry_base_delay
+        self._tool_poll = tool_poll_seconds
 
     # ------------------------------------------------------------ entrada
 
     async def execute(self, cmd: RunStartCommand, sec: SecurityContext) -> None:
-        if cmd.task.kind != "conversation_message" or cmd.task.input_message_id is None:
-            log.warning("tipo de tarefa não suportado", extra={"run_id": str(cmd.run_id)})
+        kind = cmd.task.kind
+        if (kind == "conversation_message" and cmd.task.input_message_id is None) or (
+            kind == "task" and cmd.task.task_id is None
+        ):
+            log.warning("comando sem a referência da tarefa", extra={"run_id": str(cmd.run_id)})
             return
         acquired = await self._store.acquire(sec, cmd.run_id, self._worker_id, self._lease)
         if acquired is None:
@@ -137,13 +206,15 @@ class RunWorker:
             # (o dispatcher do Go marca timed_out).
             log.info("run não adquirido", extra={"run_id": str(cmd.run_id)})
             return
-        conversation_id = acquired.conversation_id
-        if conversation_id is None:
+        # O vínculo do Run (conversa ou tarefa) vem do banco, não do comando.
+        if (kind == "task") != (acquired.task_id is not None):
+            log.warning("tipo do comando não bate com o run", extra={"run_id": str(cmd.run_id)})
             return
         run = _RunContext(
             cmd=cmd,
             sec=sec,
-            conversation_id=conversation_id,
+            conversation_id=acquired.conversation_id,
+            task_id=acquired.task_id,
             correlation_id=acquired.correlation_id,
         )
         await self._emit(run, "run.status_changed", {"status": RunStatus.RUNNING.value})
@@ -195,36 +266,43 @@ class RunWorker:
 
         state: dict[str, Any] = {}
         if resumed:
-            await self._store.fail_open_steps(sec, cmd.run_id, "worker_lost")
+            open_steps = await self._store.fail_open_steps(sec, cmd.run_id, "worker_lost")
+            for step in open_steps:
+                tool = self._tools.get(step.tool_name or "") if step.type == "tool_call" else None
+                if step.type == "tool_call" and (tool is None or not tool.resume_safe):
+                    # Não se sabe se a ferramenta chegou a agir (spec, 12.3).
+                    raise UnsafeResume(
+                        "A execução caiu durante uma ferramenta que não pode ser repetida."
+                    )
             state = await self._store.load_checkpoint(sec, cmd.run_id) or {}
         progress.committed = str(state.get("output", ""))
 
         if not state.get("done"):
-            history = await self._store.conversation_history(
-                sec,
-                run.conversation_id,
-                cmd.task.input_message_id,  # type: ignore[arg-type]
-            )
-            if not history or history[-1].id != cmd.task.input_message_id:
-                raise ContextError("mensagem do usuário não encontrada")
-            messages = [ChatMessage(role=Role(m.role), content=m.content) for m in history]
-            await self._generate(run, agent, messages, progress, totals)
-
-        message = await self._store.insert_assistant_message(
-            sec,
-            conversation_id=run.conversation_id,
-            run_id=cmd.run_id,
-            content=progress.text,
-            correlation_id=run.correlation_id,
-        )
-        await self._emit(run, "message.completed", {"message": _message_json(message)})
+            history = await self._history(run)
+            await self._loop(run, agent, history, _LoopState.load(state), progress, totals)
+        await self._deliver(run, progress.text)
         await self._finish(run, RunStatus.SUCCEEDED)
 
-    async def _generate(
+    async def _history(self, run: _RunContext) -> list[ChatMessage]:
+        if run.task_id is not None:
+            text = await self._store.task_input(run.sec, run.task_id)
+            if text is None:
+                raise ContextError("tarefa não encontrada")
+            return [ChatMessage(role=Role.USER, content=text)]
+        assert run.conversation_id is not None
+        input_id = run.cmd.task.input_message_id
+        assert input_id is not None
+        history = await self._store.conversation_history(run.sec, run.conversation_id, input_id)
+        if not history or history[-1].id != input_id:
+            raise ContextError("mensagem do usuário não encontrada")
+        return [ChatMessage(role=Role(m.role), content=m.content) for m in history]
+
+    async def _loop(
         self,
         run: _RunContext,
         agent: AgentSnapshot,
         history: list[ChatMessage],
+        loop: _LoopState,
         progress: Progress,
         totals: _Totals,
     ) -> None:
@@ -232,56 +310,170 @@ class RunWorker:
         fallback = await self._target(run, agent.fallback_model) if agent.fallback_model else None
         caps = agent.model.capabilities
         max_out = min(agent.generation.max_output_tokens, caps.max_output_tokens)
-        messages = context_builder.build(
-            agent, history, context_window=caps.context_window, max_output_tokens=max_out
-        )
-        if progress.committed:  # retomada após um Step cortado por tamanho
-            messages += [
+        tools = await self._tools.available(agent, run.sec, supports_tools=caps.supports_tools)
+        untrusted_id = context_builder.new_untrusted_id()
+        if progress.committed and not loop.turns:
+            # Checkpoint anterior às ferramentas, cortado por tamanho: continua.
+            loop.turns = [
                 ChatMessage(role=Role.ASSISTANT, content=progress.committed),
                 ChatMessage(role=Role.USER, content=CONTINUE_PROMPT),
             ]
+            loop.continued = True
         limits = run.cmd.limits
-        continued = bool(progress.committed)
-        iterations = 0
+
         while True:
-            iterations += 1
-            if iterations > limits.max_iterations:
+            for call in loop.pending_calls():
+                await self._tool_step(run, agent, call, loop, progress)
+
+            loop.iterations += 1
+            if loop.iterations > limits.max_iterations:
                 raise LimitExceeded("limite de iterações do agente atingido")
             await self._guard(run, primary)
-            self._check_budget(primary, messages, max_out, limits, totals)
+            messages = context_builder.build(
+                agent,
+                history,
+                context_window=caps.context_window,
+                max_output_tokens=max_out,
+                run_messages=loop.turns,
+                tools=tools,
+                untrusted_id=untrusted_id,
+                task=run.task_id is not None,
+            )
+            est_in = sum(context_builder.message_tokens(m) for m in messages)
+            est_in += context_builder.tools_tokens(tools)
+            self._check_budget(primary, est_in, max_out, limits, totals)
+            reservation = await self._reserve(run, primary, est_in, max_out)
 
             step_id, seq = await self._store.start_step(
                 run.sec, run.cmd.run_id, type="model_call", model=primary.row.name
             )
             try:
-                text, finish, usage, used = await self._call(
-                    run, primary, fallback, messages, agent, max_out, step_id, progress
-                )
-            except BaseException as exc:
-                code = exc.code if isinstance(exc, EngineError) else "interrupted"
-                await self._store.finish_step(run.sec, step_id, StepStatus.FAILED, error_code=code)
-                raise
-            await self._account(run, step_id, used, usage, totals)
+                try:
+                    text, finish, usage, used, calls = await self._call(
+                        run,
+                        primary,
+                        fallback,
+                        messages,
+                        tools,
+                        agent,
+                        max_out,
+                        _Stream(step_id, progress, separate=_after_tool(loop.turns)),
+                    )
+                except BaseException as exc:
+                    code = exc.code if isinstance(exc, EngineError) else "interrupted"
+                    await self._store.finish_step(
+                        run.sec, step_id, StepStatus.FAILED, error_code=code
+                    )
+                    raise
+                await self._account(run, step_id, used, usage, totals)
+            finally:
+                if reservation is not None:
+                    await self._budget.release(reservation)
+
             progress.committed += text
             progress.streaming = ""
-            done = finish != FinishReason.LENGTH or continued
+            done = False
+            if calls:
+                loop.turns.append(
+                    ChatMessage(role=Role.ASSISTANT, content=text or None, tool_calls=calls)
+                )
+            elif finish == FinishReason.LENGTH and not loop.continued:
+                loop.continued = True
+                loop.turns += [
+                    ChatMessage(role=Role.ASSISTANT, content=text),
+                    ChatMessage(role=Role.USER, content=CONTINUE_PROMPT),
+                ]
+            else:
+                done = True
             await self._store.finish_step(
                 run.sec,
                 step_id,
                 StepStatus.SUCCEEDED,
-                checkpoint=(
-                    run.cmd.run_id,
-                    seq,
-                    {"output": progress.committed, "done": done, "iterations": iterations},
-                ),
+                checkpoint=(run.cmd.run_id, seq, loop.dump(progress.committed, done)),
             )
             if done:
                 return
-            continued = True
-            messages += [
-                ChatMessage(role=Role.ASSISTANT, content=text),
-                ChatMessage(role=Role.USER, content=CONTINUE_PROMPT),
-            ]
+
+    async def _tool_step(
+        self,
+        run: _RunContext,
+        agent: AgentSnapshot,
+        call: ToolCallRequest,
+        loop: _LoopState,
+        progress: Progress,
+    ) -> None:
+        await self._guard(run)
+        if loop.tool_calls >= run.cmd.limits.max_tool_calls:
+            raise LimitExceeded("limite de chamadas de ferramenta da execução atingido")
+        name = call.name[:64]
+        step_id, seq = await self._store.start_step(
+            run.sec, run.cmd.run_id, type="tool_call", tool_name=name
+        )
+        await self._emit(
+            run,
+            "tool.called",
+            {"tool_call_id": call.id, "name": name, "arguments": self._tools.redact(call)},
+        )
+        ctx = ToolContext(
+            sec=run.sec,
+            run_id=run.cmd.run_id,
+            agent_id=agent.agent_id,
+            conversation_id=run.conversation_id,
+            task_id=run.task_id,
+            config=self._tools.config_for(call.name, agent),
+        )
+        try:
+            outcome = await self._tools.run(
+                call,
+                agent=agent,
+                ctx=ctx,
+                check_cancel=lambda: self._check_cancel(run),
+                poll_seconds=self._tool_poll,
+            )
+        except BaseException as exc:
+            code = exc.code if isinstance(exc, EngineError) else "interrupted"
+            await self._store.finish_step(run.sec, step_id, StepStatus.FAILED, error_code=code)
+            raise
+        result = outcome.result
+        loop.tool_calls += 1
+        loop.tool_errors = 0 if result.ok else loop.tool_errors + 1
+        loop.turns.append(
+            ChatMessage(
+                role=Role.TOOL,
+                content=result.content,
+                tool_call_id=call.id,
+                name=name,
+                trusted=False,
+            )
+        )
+        await self._store.finish_step(
+            run.sec,
+            step_id,
+            StepStatus.SUCCEEDED if result.ok else StepStatus.FAILED,
+            error_code=result.error_code,
+            checkpoint=(run.cmd.run_id, seq, loop.dump(progress.committed, False)),
+            tool=ToolExecution(
+                run_id=run.cmd.run_id,
+                tool_name=name,
+                tool_version=outcome.tool_version,
+                arguments=outcome.arguments,
+                summary=outcome.summary,
+                ok=result.ok,
+                error_code=result.error_code,
+                duration_ms=outcome.duration_ms,
+            ),
+        )
+        data: dict[str, Any] = {
+            "tool_call_id": call.id,
+            "name": name,
+            "ok": result.ok,
+            "summary": outcome.summary,
+        }
+        if result.error_code:
+            data["error_code"] = result.error_code
+        await self._emit(run, "tool.completed", data)
+        if loop.tool_errors >= MAX_CONSECUTIVE_TOOL_ERRORS:
+            raise ToolErrorLimit("As ferramentas do agente falharam várias vezes seguidas.")
 
     async def _call(
         self,
@@ -289,47 +481,51 @@ class RunWorker:
         primary: _Target,
         fallback: _Target | None,
         messages: list[ChatMessage],
+        tools: list[ToolDefinition],
         agent: AgentSnapshot,
         max_out: int,
-        step_id: UUID,
-        progress: Progress,
-    ) -> tuple[str, FinishReason, Usage, _Target]:
+        out: _Stream,
+    ) -> tuple[str, FinishReason, Usage, _Target, list[ToolCallRequest]]:
         try:
-            text, finish, usage = await self._stream(
-                run, primary, messages, agent, max_out, step_id, progress
+            text, finish, usage, calls = await self._stream(
+                run, primary, messages, tools, agent, max_out, out
             )
-            return text, finish, usage, primary
+            return text, finish, usage, primary, calls
         except ProviderUnavailable, ProviderRateLimited:
             # Fallback só antes de qualquer texto chegar ao cliente (spec, 8.2 e 8.3).
-            if fallback is None or progress.streaming:
+            if fallback is None or out.progress.streaming:
                 raise
         await self._guard(run, fallback)
-        text, finish, usage = await self._stream(
+        caps = fallback.snapshot.capabilities
+        text, finish, usage, calls = await self._stream(
             run,
             fallback,
             messages,
+            tools if caps.supports_tools else [],
             agent,
-            min(max_out, fallback.snapshot.capabilities.max_output_tokens),
-            step_id,
-            progress,
+            min(max_out, caps.max_output_tokens),
+            out,
         )
-        return text, finish, usage, fallback
+        return text, finish, usage, fallback, calls
 
     async def _stream(
         self,
         run: _RunContext,
         target: _Target,
         messages: list[ChatMessage],
+        tools: list[ToolDefinition],
         agent: AgentSnapshot,
         max_out: int,
-        step_id: UUID,
-        progress: Progress,
-    ) -> tuple[str, FinishReason, Usage]:
+        out: _Stream,
+    ) -> tuple[str, FinishReason, Usage, list[ToolCallRequest]]:
         row = target.row
+        step_id, progress = out.step_id, out.progress
         self._egress.check_url(row.base_url)
+        await self._breaker.check(row.provider_id)
         request = ChatRequest(
             model=row.name,
             messages=messages,
+            tools=tools,
             params=GenerationParams(
                 temperature=agent.generation.temperature,
                 top_p=agent.generation.top_p,
@@ -339,35 +535,51 @@ class RunWorker:
         )
         finish = FinishReason.STOP
         usage: Usage | None = None
+        calls: list[ToolCallRequest] = []
         pending: list[str] = []
         last_flush = last_cancel_check = time.monotonic()
-        async with self._egress.client(httpx.Timeout(row.timeout_seconds, connect=5)) as client:
-            provider = self._provider_factory(
-                ProviderConfig(
+        try:
+            async with self._egress.client(httpx.Timeout(row.timeout_seconds, connect=5)) as client:
+                config = ProviderConfig(
                     _provider_type(row), row.base_url, target.api_key, float(row.timeout_seconds)
-                ),
-                client,
-            )
-            async for chunk in stream_with_retry(
-                provider, request, base_delay=self._retry_base_delay
-            ):
-                if chunk.delta_text:
-                    progress.streaming += chunk.delta_text
-                    pending.append(chunk.delta_text)
-                if chunk.finish_reason:
-                    finish = chunk.finish_reason
-                if chunk.usage:
-                    usage = chunk.usage
-                now = time.monotonic()
-                if pending and now - last_flush >= DELTA_FLUSH_SECONDS:
-                    await self._emit(
-                        run, "message.delta", {"text": "".join(pending), "step_id": str(step_id)}
-                    )
-                    pending.clear()
-                    last_flush = now
-                if now - last_cancel_check >= CANCEL_POLL_SECONDS:
-                    last_cancel_check = now
-                    await self._check_cancel(run)
+                )
+                provider = self._provider_factory(config, client)
+                async for chunk in stream_with_retry(
+                    provider, request, base_delay=self._retry_base_delay
+                ):
+                    if chunk.delta_text:
+                        delta = chunk.delta_text
+                        if (
+                            out.separate
+                            and not progress.streaming
+                            and _needs_separator(progress.committed)
+                        ):
+                            # Novo trecho depois de uma ferramenta: separa do anterior.
+                            delta = SEGMENT_SEPARATOR + delta
+                        progress.streaming += delta
+                        pending.append(delta)
+                    if chunk.finish_reason:
+                        finish = chunk.finish_reason
+                    if chunk.usage:
+                        usage = chunk.usage
+                    if chunk.tool_calls:
+                        calls.extend(chunk.tool_calls)
+                    now = time.monotonic()
+                    if pending and now - last_flush >= DELTA_FLUSH_SECONDS:
+                        await self._emit(
+                            run,
+                            "message.delta",
+                            {"text": "".join(pending), "step_id": str(step_id)},
+                        )
+                        pending.clear()
+                        last_flush = now
+                    if now - last_cancel_check >= CANCEL_POLL_SECONDS:
+                        last_cancel_check = now
+                        await self._check_cancel(run)
+        except ProviderUnavailable, ProviderRateLimited:
+            await self._breaker.failure(row.provider_id)
+            raise
+        await self._breaker.success(row.provider_id)
         if pending:
             await self._emit(
                 run, "message.delta", {"text": "".join(pending), "step_id": str(step_id)}
@@ -379,21 +591,23 @@ class RunWorker:
                 output_tokens=context_builder.estimate_tokens(text),
                 estimated=True,
             )
-        return text, finish, usage
+        return text, finish, usage, calls
 
     # ----------------------------------------------------------- políticas
 
-    async def _guard(self, run: _RunContext, target: _Target) -> None:
-        """Cancelamento e kill switches antes de cada chamada (spec, 13.2 e 13.4)."""
+    async def _guard(self, run: _RunContext, target: _Target | None = None) -> None:
+        """Cancelamento e kill switches antes de cada Step (spec, 13.2 e 13.4)."""
         await self._check_cancel(run)
-        org_flag, agent_flag, provider_flag = await self._redis.mget(
+        keys = [
             f"killswitch:org:{run.sec.organization_id}",
             f"killswitch:agent:{run.agent_id}",
-            f"killswitch:provider:{target.row.provider_id}",
-        )
-        if org_flag or agent_flag:
+        ]
+        if target is not None:
+            keys.append(f"killswitch:provider:{target.row.provider_id}")
+        flags = await self._redis.mget(keys)
+        if flags[0] or flags[1]:
             raise Cancelled("a execução foi bloqueada pelo administrador")
-        if provider_flag:
+        if target is not None and flags[2]:
             raise ProviderUnavailable("o provedor está desativado pelo administrador")
 
     async def _check_cancel(self, run: _RunContext) -> None:
@@ -403,17 +617,34 @@ class RunWorker:
     def _check_budget(
         self,
         target: _Target,
-        messages: list[ChatMessage],
+        est_in: int,
         max_out: int,
         limits: Limits,
         totals: _Totals,
     ) -> None:
-        """Estimativa antes de cada chamada (spec, 13.1); o saldo da organização vem na fatia 5."""
-        est_in = sum(context_builder.message_tokens(m) for m in messages)
+        """Limites do Run antes de cada chamada (spec, 13.1)."""
         if totals.input_tokens + totals.output_tokens + est_in + max_out > limits.max_total_tokens:
             raise LimitExceeded("limite de tokens da execução atingido")
         if totals.cost_usd + _cost(target.row, est_in, max_out) > limits.max_cost_usd:
             raise BudgetExceeded("limite de custo da execução atingido")
+
+    async def _reserve(
+        self, run: _RunContext, target: _Target, est_in: int, max_out: int
+    ) -> str | None:
+        """Reserva o custo máximo contra o limite mensal da organização (13.1)."""
+        amount = _cost(target.row, est_in, max_out)
+        if amount <= 0:
+            return None  # modelo sem preço (ex.: local): só os tokens são contados
+        budget, spent = await self._store.org_month_spend(run.sec)
+        if budget is None:
+            return None
+        return await self._budget.reserve(
+            run.sec.organization_id,
+            budget=budget,
+            spent=spent,
+            amount=amount,
+            ttl_seconds=target.row.timeout_seconds * 3 + 60,
+        )
 
     async def _account(
         self, run: _RunContext, step_id: UUID, target: _Target, usage: Usage, totals: _Totals
@@ -500,6 +731,21 @@ class RunWorker:
 
     # --------------------------------------------------------- término
 
+    async def _deliver(self, run: _RunContext, text: str) -> None:
+        """Grava a resposta: mensagem na conversa ou resultado da tarefa."""
+        if run.task_id is not None:
+            await self._store.set_task_result(run.sec, run.task_id, text)
+            return
+        assert run.conversation_id is not None
+        message = await self._store.insert_assistant_message(
+            run.sec,
+            conversation_id=run.conversation_id,
+            run_id=run.cmd.run_id,
+            content=text,
+            correlation_id=run.correlation_id,
+        )
+        await self._emit(run, "message.completed", {"message": _message_json(message)})
+
     async def _end(
         self,
         run: _RunContext,
@@ -512,14 +758,7 @@ class RunWorker:
         message = exc.safe_message or SAFE_MESSAGES.get(code, "A execução falhou.")
         # Salva o que já foi gerado, para o histórico mostrar o que o usuário viu.
         if progress.text and status in (RunStatus.CANCELLED, RunStatus.TIMED_OUT):
-            msg = await self._store.insert_assistant_message(
-                run.sec,
-                conversation_id=run.conversation_id,
-                run_id=run.cmd.run_id,
-                content=progress.text,
-                correlation_id=run.correlation_id,
-            )
-            await self._emit(run, "message.completed", {"message": _message_json(msg)})
+            await self._deliver(run, progress.text)
         if status == RunStatus.FAILED:
             await self._emit(
                 run, "run.error", {"code": code, "message": message, "retryable": exc.retryable}
@@ -559,6 +798,8 @@ class RunWorker:
         )
 
     async def _emit(self, run: _RunContext, type: str, data: dict[str, Any]) -> None:
+        if run.conversation_id is None:
+            return  # tarefas são acompanhadas pelo Postgres (GET /tasks/{id})
         try:
             await self._events.publish(
                 conversation_id=run.conversation_id, run_id=run.cmd.run_id, type=type, data=data
@@ -572,9 +813,27 @@ class RunWorker:
 class _RunContext:
     cmd: RunStartCommand
     sec: SecurityContext
-    conversation_id: UUID
+    conversation_id: UUID | None
+    task_id: UUID | None
     correlation_id: str
     agent_id: UUID | None = None
+
+
+@dataclass(frozen=True)
+class _Stream:
+    """Destino do texto de uma chamada ao modelo."""
+
+    step_id: UUID
+    progress: Progress
+    separate: bool  # o trecho anterior terminou numa ferramenta
+
+
+def _after_tool(turns: list[ChatMessage]) -> bool:
+    return bool(turns) and turns[-1].role == Role.TOOL
+
+
+def _needs_separator(committed: str) -> bool:
+    return bool(committed) and not committed.endswith(("\n", " "))
 
 
 def _cost(row: ModelRow, input_tokens: int, output_tokens: int) -> Decimal:

@@ -43,6 +43,12 @@ class Settings(BaseSettings):
     # host:porta internos liberados (ex.: ollama:11434), como no Go.
     provider_allowed_hosts: str = ""
 
+    # Embeddings da plataforma (memórias): serviço do operador, não do usuário.
+    embeddings_url: str = "http://localhost:11434"
+    embeddings_model: str = "bge-m3"
+    # Similaridade mínima (cosseno) para uma memória entrar no resultado.
+    memory_min_score: float = Field(default=0.3, ge=0, le=1)
+
     # Stream de eventos por conversa (lido pelo SSE do Go).
     events_stream_maxlen: int = Field(default=1000, ge=10)
     events_stream_ttl_seconds: int = Field(default=3600, ge=60)

@@ -74,6 +74,7 @@ class Seed:
     message: uuid.UUID
     run: uuid.UUID
     fallback_model: uuid.UUID | None = None
+    task: uuid.UUID | None = None
 
 
 def snapshot(
@@ -85,6 +86,7 @@ def snapshot(
     fallback: dict[str, Any] | None = None,
     limits: dict[str, Any] | None = None,
     context_window: int = 8000,
+    tools: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     return {
         "schema_version": 1,
@@ -119,7 +121,7 @@ def snapshot(
             "max_cost_usd": "0.50",
             "timeout_seconds": 60,
         },
-        "tools": [],
+        "tools": tools or [],
     }
 
 
@@ -136,6 +138,8 @@ def seed(
     context_window: int = 8000,
     history: list[tuple[str, str]] | None = None,
     message: str = "Olá",
+    tools: list[str | tuple[str, dict[str, Any]]] | None = None,
+    task: bool = False,
 ) -> Seed:
     """Cria organização, usuário, provedor, modelo, agente publicado, conversa,
     mensagem e um Run 'queued', como o Go faria."""
@@ -211,6 +215,15 @@ def seed(
             fallback=fallback,
             limits=limits,
             context_window=context_window,
+            tools=[
+                {
+                    "name": t if isinstance(t, str) else t[0],
+                    "version": "1",
+                    "risk": "draft" if t == "memory_save" else "read",
+                    "config": {} if isinstance(t, str) else t[1],
+                }
+                for t in tools or []
+            ],
         )
         conn.execute(
             "INSERT INTO agents (id, organization_id, owner_user_id, workspace_id, name,"
@@ -242,14 +255,22 @@ def seed(
             (org, user, conv, message),
         ).fetchone()[0]  # type: ignore[index]
         run_limits = snap["limits"]
+        task_id = None
+        if task:
+            task_id = conn.execute(
+                "INSERT INTO tasks (organization_id, owner_user_id, workspace_id, agent_id,"
+                " title, input) VALUES (%s, %s, %s, %s, 'Tarefa', %s) RETURNING id",
+                (org, user, ws, agent, message),
+            ).fetchone()[0]  # type: ignore[index]
         run = conn.execute(
             "INSERT INTO task_executions (organization_id, owner_user_id, conversation_id,"
-            " agent_version_id, idempotency_key, limits, deadline, correlation_id)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+            " task_id, agent_version_id, idempotency_key, limits, deadline, correlation_id)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
             (
                 org,
                 user,
-                conv,
+                None if task else conv,
+                task_id,
                 version,
                 f"msg:{msg}",
                 Jsonb(run_limits),
@@ -268,6 +289,7 @@ def seed(
         message=msg,
         run=run,
         fallback_model=fallback_id,
+        task=task_id,
     )
 
 

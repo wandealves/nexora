@@ -1,12 +1,13 @@
 """Contrato comum dos adaptadores, mapeamento de erros e retry (spec, 8.1 e 8.2)."""
 
 import asyncio
+import json
 import random
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 import httpx
 
@@ -20,6 +21,7 @@ from app.contracts import (
     ProviderRateLimited,
     ProviderUnavailable,
     StreamChunk,
+    ToolDefinition,
 )
 
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
@@ -103,6 +105,31 @@ def _retry_after(resp: httpx.Response) -> float | None:
     except TypeError, ValueError:
         return None
     return max(0.0, (when - datetime.now(UTC)).total_seconds())
+
+
+def tool_schema(tool: ToolDefinition) -> dict[str, Any]:
+    """Definição de ferramenta no formato "function" (OpenAI e Ollama)."""
+    return {"name": tool.name, "description": tool.description, "parameters": tool.input_schema}
+
+
+# Argumentos que não são um objeto JSON viram este campo: a validação do
+# schema (additionalProperties: false) recusa e o modelo recebe o erro.
+INVALID_ARGUMENTS_KEY = "__invalid_arguments__"
+
+
+def parse_arguments(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        if not raw.strip():
+            return {}
+        try:
+            value = json.loads(raw)
+        except json.JSONDecodeError:
+            return {INVALID_ARGUMENTS_KEY: raw[:200]}
+        if isinstance(value, dict):
+            return value
+    return {INVALID_ARGUMENTS_KEY: str(raw)[:200]}
 
 
 def network_error(exc: httpx.HTTPError) -> ProviderUnavailable:

@@ -99,6 +99,7 @@ class ChatMessage(BaseModel):
     content: str | None = None
     tool_calls: list[ToolCallRequest] = []
     tool_call_id: str | None = None
+    name: str | None = None  # nome da ferramenta, nas mensagens de papel tool
     trusted: bool = True  # False para conteúdo externo (spec, seção 10.3)
 
 
@@ -186,6 +187,9 @@ class ChatResponse(BaseModel):
 class StreamChunk(BaseModel):
     delta_text: str | None = None
     tool_call_delta: dict[str, Any] | None = None
+    # Chamadas completas, montadas pelo adaptador a partir dos fragmentos;
+    # vêm num chunk próprio, depois do texto.
+    tool_calls: list[ToolCallRequest] | None = None
     finish_reason: FinishReason | None = None
     usage: Usage | None = None  # normalmente só no último chunk
 
@@ -282,6 +286,12 @@ class BudgetExceeded(EngineError):
     code = "budget_exceeded"
 
 
+class OrgBudgetExceeded(BudgetExceeded):
+    """Limite mensal de gasto da organização (não o limite do agente)."""
+
+    code = "org_budget_exceeded"
+
+
 class LimitExceeded(EngineError):
     code = "limit_exceeded"
 
@@ -304,6 +314,23 @@ class ToolTimeout(ToolError):
 
 class ToolExecutionError(ToolError):
     code = "tool_execution_failed"
+
+
+class ToolErrorLimit(EngineError):
+    """Três erros de ferramenta seguidos encerram o Run (spec, seção 7)."""
+
+    code = "tool_error_limit"
+
+
+class UnsafeResume(EngineError):
+    """Retomada no meio de uma ferramenta que não pode ser repetida (spec, 12.3)."""
+
+    code = "unsafe_resume"
+
+
+class EmbeddingsUnavailable(EngineError):
+    code = "embeddings_unavailable"
+    retryable = True
 
 
 class ProviderError(EngineError):
