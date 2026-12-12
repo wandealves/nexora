@@ -13,15 +13,7 @@ import (
 	"github.com/wandealves/nexora/ai-platform-api/internal/api/gen"
 )
 
-func (*Server) ArchiveConversation(context.Context, gen.ArchiveConversationRequestObject) (gen.ArchiveConversationResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
 func (*Server) CancelTask(context.Context, gen.CancelTaskRequestObject) (gen.CancelTaskResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) CreateConversation(context.Context, gen.CreateConversationRequestObject) (gen.CreateConversationResponseObject, error) {
 	return nil, ErrNotImplemented
 }
 
@@ -45,10 +37,6 @@ func (*Server) DeleteWorkspace(context.Context, gen.DeleteWorkspaceRequestObject
 	return nil, ErrNotImplemented
 }
 
-func (*Server) GetConversation(context.Context, gen.GetConversationRequestObject) (gen.GetConversationResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
 func (*Server) GetOrganization(context.Context, gen.GetOrganizationRequestObject) (gen.GetOrganizationResponseObject, error) {
 	return nil, ErrNotImplemented
 }
@@ -61,15 +49,7 @@ func (*Server) GetUsage(context.Context, gen.GetUsageRequestObject) (gen.GetUsag
 	return nil, ErrNotImplemented
 }
 
-func (*Server) ListConversations(context.Context, gen.ListConversationsRequestObject) (gen.ListConversationsResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
 func (*Server) ListMemories(context.Context, gen.ListMemoriesRequestObject) (gen.ListMemoriesResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) ListMessages(context.Context, gen.ListMessagesRequestObject) (gen.ListMessagesResponseObject, error) {
 	return nil, ErrNotImplemented
 }
 
@@ -81,22 +61,6 @@ func (*Server) ListTasks(context.Context, gen.ListTasksRequestObject) (gen.ListT
 	return nil, ErrNotImplemented
 }
 
-func (*Server) SendMessage(context.Context, gen.SendMessageRequestObject) (gen.SendMessageResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) StopConversation(context.Context, gen.StopConversationRequestObject) (gen.StopConversationResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) StreamConversationEvents(context.Context, gen.StreamConversationEventsRequestObject) (gen.StreamConversationEventsResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
 func (*Server) UpdateWorkspace(context.Context, gen.UpdateWorkspaceRequestObject) (gen.UpdateWorkspaceResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) GetRun(context.Context, gen.GetRunRequestObject) (gen.GetRunResponseObject, error) {
 	return nil, ErrNotImplemented
 }

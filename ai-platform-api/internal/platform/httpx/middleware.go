@@ -16,8 +16,14 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
-// Unwrap permite que http.ResponseController alcance o writer original (flush do SSE).
+// Unwrap permite que http.ResponseController alcance o writer original.
 func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+// Flush repassa o flush: o SSE gerado pelo oapi-codegen testa
+// w.(http.Flusher) direto e, sem isto, acumularia os eventos.
+func (r *statusRecorder) Flush() {
+	_ = http.NewResponseController(r.ResponseWriter).Flush()
+}
 
 // Logging registra método, rota, status e duração. Nunca registra corpo nem headers.
 func Logging(log *slog.Logger) func(http.Handler) http.Handler {

@@ -29,7 +29,15 @@ received: list[dict[str, Any]] = []
 
 @app.get("/v1/models")
 async def models() -> dict[str, Any]:
-    names = ["fake-echo", "fake-slow", "fake-length", "fake-no-usage", "fake-500", "fake-429"]
+    names = [
+        "fake-echo",
+        "fake-slow",
+        "fake-very-slow",
+        "fake-length",
+        "fake-no-usage",
+        "fake-500",
+        "fake-429",
+    ]
     return {"data": [{"id": n, "object": "model"} for n in names]}
 
 
@@ -64,12 +72,16 @@ async def chat(request: Request) -> Response:
         if model == "fake-length":
             parts = ["fim."] if continuing else ["Começo ", "cortado"]
             reason = "stop" if continuing else "length"
+        elif model == "fake-very-slow":  # ~15 s: dá tempo de parar ou derrubar o engine
+            parts = [f"parte {i}. " for i in range(1, 31)]
+            reason = "stop"
         else:
             parts = ["Você ", "disse: ", last]
             reason = "stop"
+        delay = {"fake-slow": 0.3, "fake-very-slow": 0.5}.get(model, 0.01)
         for part in parts:
             yield _delta(part)
-            await asyncio.sleep(0.3 if model == "fake-slow" else 0.01)
+            await asyncio.sleep(delay)
         if model == "fake-mid-error":
             yield _event({"error": {"message": "caiu no meio"}})
             return

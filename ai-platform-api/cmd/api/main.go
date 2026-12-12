@@ -16,9 +16,12 @@ import (
 
 	"github.com/wandealves/nexora/ai-platform-api/internal/api"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/agents"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/conversations"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/identity"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/organizations"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/providers"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/runs"
+	"github.com/wandealves/nexora/ai-platform-api/internal/platform/broker"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/config"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/db"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/egress"
@@ -98,6 +101,20 @@ func run() error {
 	}
 	provSvc := providers.NewService(pool, keyring, policy, log)
 
+	ctxKey, err := identity.ParsePrivateKeyPEM(cfg.EngineContextKeyPEM)
+	if err != nil {
+		return err
+	}
+	signer, err := runs.NewContextSigner(ctxKey)
+	if err != nil {
+		return err
+	}
+	pub := broker.NewPublisher(cfg.RabbitMQURL)
+	defer pub.Close()
+	runSvc := runs.NewService(pool, rdb, pub, signer, log)
+	convSvc := conversations.NewService(pool, rdb, runSvc, log)
+	go runSvc.RunDispatcher(ctx, cfg.DispatchInterval)
+
 	handler, err := api.NewServer(api.Deps{
 		Log:            log,
 		DB:             pool,
@@ -107,6 +124,7 @@ func run() error {
 		Identity:       identity.NewHandlers(idSvc, cfg.CookieSecure, cfg.AllowedOrigins),
 		Providers:      providers.NewHandlers(provSvc),
 		Agents:         agents.NewHandlers(agents.NewService(pool, log)),
+		Conversations:  conversations.NewHandlers(convSvc, runSvc),
 		Organizations:  organizations.NewHandlers(pool),
 		TrustedProxies: cfg.TrustedProxies,
 	}).Handler()

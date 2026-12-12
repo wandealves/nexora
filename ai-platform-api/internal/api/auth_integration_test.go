@@ -3,6 +3,7 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -20,9 +21,11 @@ import (
 
 	"github.com/wandealves/nexora/ai-platform-api/internal/api"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/agents"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/conversations"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/identity"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/organizations"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/providers"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/runs"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/db"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/egress"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/secrets"
@@ -36,6 +39,10 @@ type authEnv struct {
 	srv      *httptest.Server
 	adminURL string
 	tokens   *identity.Tokens
+	rdb      *redis.Client     // nil sem TEST_REDIS_ADDR
+	pub      *fakePublisher    // comandos que a API enviaria ao engine
+	runs     *runs.Service     // dispatcher, chamado direto nos testes
+	ctxPub   ed25519.PublicKey // valida o context token
 }
 
 // newAuthEnv sobe a API completa sobre um banco temporário migrado. Com
@@ -78,6 +85,32 @@ func newEnv(t *testing.T, withRedis bool, allowedHosts []string) authEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Conversas usam o Redis de TEST_REDIS_ADDR; sem ele, um cliente que
+	// nunca conecta (os testes de conversa pulam antes de usá-lo).
+	var rdb *redis.Client
+	rdbAddr := os.Getenv("TEST_REDIS_ADDR")
+	if rdbAddr == "" {
+		rdbAddr = "127.0.0.1:1"
+	} else {
+		rdb = redis.NewClient(&redis.Options{Addr: rdbAddr})
+		t.Cleanup(func() { _ = rdb.Close() })
+	}
+	convRedis := rdb
+	if convRedis == nil {
+		convRedis = redis.NewClient(&redis.Options{Addr: rdbAddr})
+		t.Cleanup(func() { _ = convRedis.Close() })
+	}
+	ctxPub, ctxPriv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := runs.NewContextSigner(ctxPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := &fakePublisher{}
+	runSvc := runs.NewService(pool, convRedis, pub, signer, discardLogger())
+
 	h, err := api.NewServer(api.Deps{
 		Log:           discardLogger(),
 		DB:            pool,
@@ -85,6 +118,7 @@ func newEnv(t *testing.T, withRedis bool, allowedHosts []string) authEnv {
 		Identity:      identity.NewHandlers(svc, true, []string{allowedOrigin}),
 		Providers:     providers.NewHandlers(providers.NewService(pool, keyring, policy, discardLogger())),
 		Agents:        agents.NewHandlers(agents.NewService(pool, discardLogger())),
+		Conversations: conversations.NewHandlers(conversations.NewService(pool, convRedis, runSvc, discardLogger()), runSvc),
 		Organizations: organizations.NewHandlers(pool),
 	}).Handler()
 	if err != nil {
@@ -92,7 +126,7 @@ func newEnv(t *testing.T, withRedis bool, allowedHosts []string) authEnv {
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return authEnv{srv: srv, adminURL: adminURL, tokens: tokens}
+	return authEnv{srv: srv, adminURL: adminURL, tokens: tokens, rdb: rdb, pub: pub, runs: runSvc, ctxPub: ctxPub}
 }
 
 type result struct {

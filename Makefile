@@ -24,6 +24,14 @@ env: ## Cria o .env (se não existir) e gera as chaves que faltarem
 	  sed -i '/^CREDENTIALS_KEY=/d' .env && \
 	  echo "CREDENTIALS_KEY=$$(openssl rand -base64 32)" >> .env && \
 	  echo "chave AES-256 das credenciais gerada no .env")
+	@grep -qE '^ENGINE_CONTEXT_PRIVATE_KEY=.+' .env || ( \
+	  sed -i '/^ENGINE_CONTEXT_PRIVATE_KEY=/d; /^ENGINE_CONTEXT_PUBLIC_KEY=/d' .env && \
+	  echo "ENGINE_CONTEXT_PRIVATE_KEY=$$(openssl genpkey -algorithm ed25519 | base64 -w0)" >> .env && \
+	  echo "chave Ed25519 do context token gerada no .env")
+	@grep -qE '^ENGINE_CONTEXT_PUBLIC_KEY=.+' .env || ( \
+	  sed -i '/^ENGINE_CONTEXT_PUBLIC_KEY=/d' .env && \
+	  echo "ENGINE_CONTEXT_PUBLIC_KEY=$$(grep -E '^ENGINE_CONTEXT_PRIVATE_KEY=' .env | cut -d= -f2- | base64 -d | openssl pkey -pubout | base64 -w0)" >> .env && \
+	  echo "chave pública do context token derivada no .env")
 
 up: env ## Sobe todo o ambiente (PROFILES=ollama para incluir o Ollama)
 	$(COMPOSE) $(if $(PROFILES),--profile $(PROFILES)) up -d --build --wait
@@ -55,7 +63,8 @@ lint: ## Lint de todos os projetos
 test: test-api test-engine test-web ## Testes de todos os projetos
 
 test-api: ## Testes Go (integração usa o Postgres do compose)
-	cd ai-platform-api && TEST_DATABASE_URL='$(TEST_DATABASE_URL)' TEST_REDIS_ADDR='$(TEST_REDIS_ADDR)' go test ./...
+	cd ai-platform-api && TEST_DATABASE_URL='$(TEST_DATABASE_URL)' TEST_REDIS_ADDR='$(TEST_REDIS_ADDR)' \
+	  TEST_RABBITMQ_URL='$(TEST_RABBITMQ_URL)' go test ./...
 
 test-engine: ## Testes do engine (integração usa Postgres, Redis e RabbitMQ do compose)
 	cd ai-agent-engine && TEST_DATABASE_URL='$(TEST_DATABASE_URL)' TEST_REDIS_URL='redis://$(TEST_REDIS_ADDR)/0' \

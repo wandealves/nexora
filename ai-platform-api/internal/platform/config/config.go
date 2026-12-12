@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -17,7 +19,8 @@ type Config struct {
 	HTTPAddr        string
 	DatabaseURL     string // role nexora_api (sujeita a RLS)
 	RedisAddr       string
-	RabbitMQAddr    string // host:porta, usado no readiness
+	RabbitMQURL     string // amqp://usuário:senha@host:porta/vhost
+	RabbitMQAddr    string // host:porta (do RABBITMQ_URL), usado no readiness
 	ShutdownTimeout time.Duration
 
 	JWTPrivateKeyPEM []byte // Ed25519 PKCS#8 (JWT_PRIVATE_KEY em base64)
@@ -33,16 +36,21 @@ type Config struct {
 	CredentialsKeys      map[string][]byte
 	CredentialsKeyID     string
 	ProviderAllowedHosts []string // host:porta internos liberados (ex.: ollama:11434)
+
+	// Chave Ed25519 do context token enviado ao engine, separada da do login
+	// (ENGINE_CONTEXT_PRIVATE_KEY em base64); o engine só tem a pública.
+	EngineContextKeyPEM []byte
+	DispatchInterval    time.Duration
 }
 
 func Load() (Config, error) {
 	c := Config{
-		Env:          get("NEXORA_ENV", "development"),
-		HTTPAddr:     get("HTTP_ADDR", ":8080"),
-		DatabaseURL:  os.Getenv("DATABASE_URL"),
-		RedisAddr:    get("REDIS_ADDR", "localhost:6379"),
-		RabbitMQAddr: get("RABBITMQ_ADDR", "localhost:5672"),
-		JWTKeyID:     get("JWT_KEY_ID", "k1"),
+		Env:         get("NEXORA_ENV", "development"),
+		HTTPAddr:    get("HTTP_ADDR", ":8080"),
+		DatabaseURL: os.Getenv("DATABASE_URL"),
+		RedisAddr:   get("REDIS_ADDR", "localhost:6379"),
+		RabbitMQURL: get("RABBITMQ_URL", "amqp://guest:guest@localhost:5672/"),
+		JWTKeyID:    get("JWT_KEY_ID", "k1"),
 
 		CredentialsKeyID:     get("CREDENTIALS_KEY_ID", "c1"),
 		CredentialsKeys:      map[string][]byte{},
@@ -83,7 +91,25 @@ func Load() (Config, error) {
 		c.CredentialsKeys[id] = raw
 	}
 
+	if u, err := url.Parse(c.RabbitMQURL); err != nil || (u.Scheme != "amqp" && u.Scheme != "amqps") || u.Host == "" {
+		errs = append(errs, errors.New("RABBITMQ_URL inválido (use amqp://usuário:senha@host:porta/)"))
+	} else {
+		c.RabbitMQAddr = u.Host
+		if u.Port() == "" {
+			c.RabbitMQAddr = net.JoinHostPort(u.Hostname(), "5672")
+		}
+	}
+
+	if key := os.Getenv("ENGINE_CONTEXT_PRIVATE_KEY"); key == "" {
+		errs = append(errs, errors.New("ENGINE_CONTEXT_PRIVATE_KEY é obrigatório (PEM Ed25519 em base64; veja `make env`)"))
+	} else if pem, err := base64.StdEncoding.DecodeString(key); err != nil {
+		errs = append(errs, fmt.Errorf("ENGINE_CONTEXT_PRIVATE_KEY não é base64 válido: %w", err))
+	} else {
+		c.EngineContextKeyPEM = pem
+	}
+
 	c.ShutdownTimeout = duration("SHUTDOWN_TIMEOUT", 15*time.Second, &errs)
+	c.DispatchInterval = duration("DISPATCH_INTERVAL", 5*time.Second, &errs)
 	c.AccessTokenTTL = duration("ACCESS_TOKEN_TTL", 15*time.Minute, &errs)
 	c.RefreshTokenTTL = duration("REFRESH_TOKEN_TTL", 30*24*time.Hour, &errs)
 

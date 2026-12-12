@@ -65,18 +65,21 @@ services:
       HTTP_ADDR: ":8080"
       DATABASE_URL: postgres://nexora_api:${NEXORA_API_DB_PASSWORD}@postgres:5432/nexora?sslmode=disable
       REDIS_ADDR: redis:6379
-      RABBITMQ_ADDR: rabbitmq:5672
+      RABBITMQ_URL: amqp://nexora:${RABBITMQ_PASSWORD}@rabbitmq:5672/
       JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:?rode make env para gerar}
       JWT_KEY_ID: ${JWT_KEY_ID:-k1}
       CREDENTIALS_KEY: ${CREDENTIALS_KEY:?rode make env para gerar}
       CREDENTIALS_KEY_ID: ${CREDENTIALS_KEY_ID:-c1}
       CREDENTIALS_OLD_KEYS: ${CREDENTIALS_OLD_KEYS:-}
       PROVIDER_ALLOWED_HOSTS: ${PROVIDER_ALLOWED_HOSTS:-ollama:11434}
+      ENGINE_CONTEXT_PRIVATE_KEY: ${ENGINE_CONTEXT_PRIVATE_KEY:?rode make env para gerar}
       # Desenvolvimento em http://localhost: o cookie não pode exigir HTTPS.
       COOKIE_SECURE: "false"
       ALLOWED_ORIGINS: http://localhost:${WEB_PORT:-3000},http://localhost:5173
       # O nginx do web roda nesta rede; só ele pode informar X-Forwarded-For.
       TRUSTED_PROXIES: 172.30.0.0/16
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "${API_PORT:-8080}:8080"
     depends_on:
@@ -99,6 +102,14 @@ services:
       ENGINE_DATABASE_URL: postgresql://nexora_engine:${NEXORA_ENGINE_DB_PASSWORD}@postgres:5432/nexora
       ENGINE_REDIS_URL: redis://redis:6379/0
       ENGINE_RABBITMQ_URL: amqp://nexora:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      ENGINE_CONTEXT_PUBLIC_KEY: ${ENGINE_CONTEXT_PUBLIC_KEY:?rode make env para gerar}
+      ENGINE_CREDENTIALS_KEY: ${CREDENTIALS_KEY:?rode make env para gerar}
+      ENGINE_CREDENTIALS_KEY_ID: ${CREDENTIALS_KEY_ID:-c1}
+      ENGINE_CREDENTIALS_OLD_KEYS: ${CREDENTIALS_OLD_KEYS:-}
+      ENGINE_PROVIDER_ALLOWED_HOSTS: ${PROVIDER_ALLOWED_HOSTS:-ollama:11434}
+    # Permite liberar um provedor rodando na máquina (host.docker.internal).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "${ENGINE_PORT:-8090}:8090"
     depends_on:

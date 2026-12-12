@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -15,7 +16,14 @@ import (
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/identity"
 )
 
-func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+// discardLogger descarta os logs; TEST_LOG=1 os mostra para depurar.
+func discardLogger() *slog.Logger {
+	var w io.Writer = io.Discard
+	if os.Getenv("TEST_LOG") != "" {
+		w = os.Stderr
+	}
+	return slog.New(slog.NewTextHandler(w, nil))
+}
 
 func newTokens(t *testing.T) *identity.Tokens {
 	t.Helper()
@@ -92,7 +100,7 @@ func TestUnimplementedRouteReturns501ForAuthenticatedUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/conversations", nil)
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/tasks", nil)
 	req.Header.Set("Authorization", "Bearer "+raw)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

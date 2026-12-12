@@ -14,6 +14,7 @@ import (
 
 	"github.com/wandealves/nexora/ai-platform-api/internal/api/gen"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/agents"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/conversations"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/identity"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/organizations"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/providers"
@@ -32,6 +33,7 @@ type Deps struct {
 	Identity       *identity.Handlers
 	Providers      *providers.Handlers
 	Agents         *agents.Handlers
+	Conversations  *conversations.Handlers
 	Organizations  *organizations.Handlers
 	TrustedProxies []netip.Prefix
 }
@@ -42,6 +44,7 @@ type Server struct {
 	*identityHandlers
 	*providersHandlers
 	*agentsHandlers
+	*conversationsHandlers
 	*organizationsHandlers
 	deps Deps
 }
@@ -51,6 +54,7 @@ type (
 	identityHandlers      = identity.Handlers
 	providersHandlers     = providers.Handlers
 	agentsHandlers        = agents.Handlers
+	conversationsHandlers = conversations.Handlers
 	organizationsHandlers = organizations.Handlers
 )
 
@@ -59,7 +63,8 @@ var _ gen.StrictServerInterface = (*Server)(nil)
 func NewServer(d Deps) *Server {
 	return &Server{
 		identityHandlers: d.Identity, providersHandlers: d.Providers,
-		agentsHandlers: d.Agents, organizationsHandlers: d.Organizations, deps: d,
+		agentsHandlers: d.Agents, conversationsHandlers: d.Conversations,
+		organizationsHandlers: d.Organizations, deps: d,
 	}
 }
 
