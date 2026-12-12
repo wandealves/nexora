@@ -321,6 +321,38 @@ class ModelProvider(Protocol):
     async def health_check(self) -> bool: ...
 ```
 
+### 5.2.1 Snapshot da versão publicada (v1)
+
+O Go grava em `agent_versions.snapshot` tudo o que o engine precisa para
+executar, com os padrões já aplicados; o engine não lê o rascunho
+(`agents`) nem recalcula padrões. Não há segredos no snapshot: a credencial
+do provedor é lida à parte, pelo `provider_id` do modelo.
+
+``` json
+{
+  "schema_version": 1,
+  "agent_id": "…", "version": 2, "draft_revision": 4,
+  "name": "…", "description": "…", "role": "…", "personality": "…",
+  "instructions": "…", "objectives": ["…"],
+  "autonomy_level": "assistant",
+  "model": {"id": "…", "provider_id": "…", "name": "gpt-…",
+            "capabilities": {"context_window": 128000, "max_output_tokens": 4096,
+                             "supports_tools": true, "supports_streaming": true}},
+  "fallback_model": null,
+  "generation": {"temperature": null, "top_p": null, "max_output_tokens": 4096},
+  "limits": {"max_iterations": 10, "max_tool_calls": 20, "max_total_tokens": 200000,
+             "max_cost_usd": "0.50", "timeout_seconds": 300},
+  "tools": [{"name": "http_get", "version": "1", "risk": "read",
+             "config": {"allowed_domains": ["api.exemplo.com"]}}]
+}
+```
+
+- `limits` usa os mesmos nomes de `Limits` (seção 5.1).
+- `generation.max_output_tokens` já vem limitado pelo teto do modelo.
+- O engine recusa um `schema_version` que não conhece (erro não repetível).
+- Antes de executar, o engine confere que o modelo ainda existe e está
+  ativo; o Go já impede excluir o modelo de uma versão publicada.
+
 ### 5.3 Ferramentas
 
 ``` python
@@ -616,7 +648,7 @@ ToolCallRequest
 | Ferramenta | Risco | Idempotente | Descrição |
 |---|---|---|---|
 | `current_time` | read | Sim | Data e hora no fuso informado |
-| `http_get` | read | Sim | GET em URL de domínio da allowlist da organização; sem IPs privados (proteção contra SSRF), limite de tamanho e de redirects, só `text/*` e JSON |
+| `http_get` | read | Sim | GET em URL de domínio da lista `allowed_domains` do agente (config da ferramenta na versão publicada; `*.dominio.com` cobre subdomínios); sem IPs privados (proteção contra SSRF), limite de tamanho e de redirects, só `text/*` e JSON |
 | `memory_search` | read | Sim | Busca nas memórias do usuário e do agente (seção 11) |
 | `memory_save` | draft | Não* | Grava fato semântico com proveniência `tool:memory_save` |
 | `kb_search` | read | Sim | Stub com a mesma interface do RAG futuro (MOD-10) |

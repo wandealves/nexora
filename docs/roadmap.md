@@ -16,8 +16,8 @@ banco (com RLS) → web, com testes de isolamento entre organizações e usuári
 | 0 | OpenAPI do MVP, migrações com RLS e estrutura do repositório | Pronta | `9423f3b` … `4eec6b1` |
 | 1 | Autenticação e tenant | Pronta | `9d9f7a8` … `966cd52` |
 | 2 | Provedores e modelos | Pronta | `01c6dcb` … `835f676` |
-| 3 | Agentes: rascunho, versões publicadas, ciclo de vida, ferramentas permitidas | Próxima | |
-| 4 | Conversa com streaming: Run no Go → RabbitMQ → engine → SSE | Planejada | |
+| 3 | Agentes: rascunho, versões publicadas, ciclo de vida, ferramentas permitidas | Pronta | `7cb7b77` … `6bf3f71` |
+| 4 | Conversa com streaming: Run no Go → RabbitMQ → engine → SSE | Próxima | |
 | 5 | Ferramentas (`current_time`, `http_get`, memórias), tarefas assíncronas e consumo | Planejada | |
 
 Depois do MVP: Approval Center, RAG e base de conhecimento, MCP e sandbox
@@ -52,6 +52,19 @@ Depois do MVP: Approval Center, RAG e base de conhecimento, MCP e sandbox
 - CRUD de provedores e modelos, teste de conexão (OpenAI compatível e
   Ollama), paginação por cursor e tela de Provedores no web.
 
+### Fatia 3: agentes
+- Rascunho editável (`agents`) e versões publicadas imutáveis
+  (`agent_versions`) com snapshot v1, o contrato que o engine executa
+  (seção 5.2.1 da spec do engine).
+- `If-Match` com `draft_revision` em toda gravação do rascunho; edição em
+  outra aba recebe 409 `stale_revision`.
+- Ciclo de vida rascunho → ativo ⇄ pausado → arquivado; excluir só agentes
+  nunca publicados; duplicar copia rascunho e ferramentas.
+- Catálogo fixo de ferramentas (`current_time`, `http_get`,
+  `memory_search`, `memory_save`, `kb_search`); risco acima de `draft` é
+  recusado.
+- Leitura de workspaces e tela de Agentes no web.
+
 ## Decisões tomadas
 
 | Tema | Decisão |
@@ -60,13 +73,15 @@ Depois do MVP: Approval Center, RAG e base de conhecimento, MCP e sandbox
 | Sessão no navegador | Access token só em memória; refresh token em cookie `HttpOnly`. |
 | Endereços internos para provedores | Só os `host:porta` de `PROVIDER_ALLOWED_HOSTS`; fora disso, apenas `https` público. |
 | Segredos | Chaves no `.env` por enquanto (`JWT_PRIVATE_KEY`, `CREDENTIALS_KEY`); vault depois. |
+| `memory_save` | Disponível no MVP, desligada por padrão em cada agente novo (padrão: `current_time` e `memory_search`). |
+| Domínios do `http_get` | Lista `allowed_domains` por agente, na config da ferramenta; sem IPs, portas, `localhost` nem nomes internos. |
+| Modelo de versão publicada | `agent_versions` referencia o modelo, que não pode ser excluído enquanto houver versão publicada usando-o. |
+| Autonomia no MVP | Só `assistant` e `assisted`; os demais níveis esperam o Approval Center. |
 | Dimensão dos embeddings | 1024 (pensando no bge-m3), ainda sujeita à escolha do modelo. |
 | Versões das dependências | Sempre as estáveis mais recentes, respeitando a trava do pnpm para pacotes recém-publicados. TypeScript em 6.0 enquanto o typescript-eslint não suportar a 7. |
 
 ## Em aberto
 
-- **`memory_save` no MVP:** a recomendação é deixá-la disponível e
-  desligada por padrão em cada agente. Decidir no plano da fatia 3.
 - **Modelo de embeddings:** escolher depois de testar em português.
 - **Tecnologia de sandbox:** escolher na Fase 2.
 - **LangGraph:** fora do MVP, salvo decisão em contrário.
