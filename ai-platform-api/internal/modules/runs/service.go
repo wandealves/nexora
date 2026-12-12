@@ -99,7 +99,7 @@ func (s *Service) RunDispatcher(ctx context.Context, every time.Duration) {
 
 type dispatchRow struct {
 	ID, Org, Owner, AgentVersion uuid.UUID
-	Conversation                 *uuid.UUID
+	Conversation, Task           *uuid.UUID
 	Status                       store.RunStatus
 	Action                       string
 }
@@ -125,14 +125,14 @@ func (s *Service) Tick(ctx context.Context) error {
 	}()
 
 	rows, err := conn.Query(ctx, `
-		SELECT id, organization_id, owner_user_id, conversation_id, agent_version_id, status, action
+		SELECT id, organization_id, owner_user_id, conversation_id, task_id, agent_version_id, status, action
 		FROM runs_needing_dispatch($1)`, dispatchBatch)
 	if err != nil {
 		return err
 	}
 	batch, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (dispatchRow, error) {
 		var d dispatchRow
-		err := r.Scan(&d.ID, &d.Org, &d.Owner, &d.Conversation, &d.AgentVersion, &d.Status, &d.Action)
+		err := r.Scan(&d.ID, &d.Org, &d.Owner, &d.Conversation, &d.Task, &d.AgentVersion, &d.Status, &d.Action)
 		return d, err
 	})
 	if err != nil {
@@ -141,9 +141,6 @@ func (s *Service) Tick(ctx context.Context) error {
 
 	var errs []error
 	for _, d := range batch {
-		if d.Conversation == nil {
-			continue // Runs de tarefa entram na fatia 5
-		}
 		if err := s.dispatch(ctx, d); err != nil {
 			errs = append(errs, fmt.Errorf("run %s (%s): %w", d.ID, d.Action, err))
 		}
@@ -162,14 +159,25 @@ func (s *Service) dispatch(ctx context.Context, d dispatchRow) error {
 			if err != nil {
 				return err
 			}
-			msg, err := q.RunInputMessage(ctx, &d.ID)
+			snapshot, err := q.AgentVersionSnapshot(ctx, run.AgentVersionID)
+			if err != nil {
+				return err
+			}
+			scopes, err := ToolScopes(snapshot)
 			if err != nil {
 				return err
 			}
 			ref = RunRef{
-				OrganizationID: d.Org, UserID: d.Owner, RunID: d.ID, ConversationID: *d.Conversation,
-				InputMessageID: msg, AgentVersionID: run.AgentVersionID, IdempotencyKey: run.IdempotencyKey,
-				Limits: run.Limits, Deadline: run.Deadline, CorrelationID: run.CorrelationID,
+				OrganizationID: d.Org, UserID: d.Owner, RunID: d.ID, ConversationID: d.Conversation,
+				TaskID: d.Task, AgentVersionID: run.AgentVersionID, IdempotencyKey: run.IdempotencyKey,
+				Limits: run.Limits, Deadline: run.Deadline, CorrelationID: run.CorrelationID, Scopes: scopes,
+			}
+			if d.Conversation != nil {
+				msg, err := q.RunInputMessage(ctx, &d.ID)
+				if err != nil {
+					return err
+				}
+				ref.InputMessageID = &msg
 			}
 			return q.MarkRunPublished(ctx, d.ID)
 		})
@@ -211,7 +219,9 @@ func (s *Service) finish(ctx context.Context, p tenancy.Principal, d dispatchRow
 	if err := s.rdb.Set(ctx, CancelKey(d.ID), "1", CancelFlagTTL).Err(); err != nil {
 		s.log.WarnContext(ctx, "flag de cancelamento", slog.String("error", err.Error()))
 	}
-	s.notify(ctx, *d.Conversation, d.ID, string(to), code, msg)
+	if d.Conversation != nil { // tarefas são acompanhadas pelo Postgres, sem stream
+		s.notify(ctx, *d.Conversation, d.ID, string(to), code, msg)
+	}
 	return nil
 }
 
@@ -236,6 +246,12 @@ func (s *Service) Notify(ctx context.Context, conversation, run uuid.UUID, statu
 
 // Audit grava um evento de Run; user nil indica ação do sistema.
 func Audit(ctx context.Context, q *store.Queries, org uuid.UUID, user *uuid.UUID, action string, run uuid.UUID, meta map[string]any) error {
+	return AuditResource(ctx, q, org, user, action, "run", run, meta)
+}
+
+// AuditResource grava um evento de auditoria de qualquer recurso (ator:
+// usuário, ou o sistema quando user é nil).
+func AuditResource(ctx context.Context, q *store.Queries, org uuid.UUID, user *uuid.UUID, action, resourceType string, id uuid.UUID, meta map[string]any) error {
 	if meta == nil {
 		meta = map[string]any{}
 	}
@@ -243,12 +259,12 @@ func Audit(ctx context.Context, q *store.Queries, org uuid.UUID, user *uuid.UUID
 	if err != nil {
 		return err
 	}
-	actor, rid := "system", run.String()
+	actor, rid := "system", id.String()
 	if user != nil {
 		actor = "user"
 	}
 	return q.InsertRunAuditLog(ctx, store.InsertRunAuditLogParams{
 		OrganizationID: org, ActorUserID: user, ActorType: actor, Action: action,
-		ResourceType: "run", ResourceID: &rid, Metadata: raw,
+		ResourceType: resourceType, ResourceID: &rid, Metadata: raw,
 	})
 }

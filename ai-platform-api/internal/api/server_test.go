@@ -1,6 +1,8 @@
 package api_test
 
 import (
+	"github.com/google/uuid"
+
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
@@ -100,7 +102,7 @@ func TestUnimplementedRouteReturns501ForAuthenticatedUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/tasks", nil)
+	req, _ := http.NewRequest(http.MethodDelete, srv.URL+"/api/v1/workspaces/"+uuid.NewString(), nil)
 	req.Header.Set("Authorization", "Bearer "+raw)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

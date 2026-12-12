@@ -39,15 +39,19 @@ type contextClaims struct {
 	jwt.RegisteredClaims
 }
 
-// Sign vale até o prazo do Run mais a folga; sem prazo, uma hora.
-func (s *ContextSigner) Sign(org, user, run, agentVersion uuid.UUID, deadline *time.Time) (string, error) {
+// Sign vale até o prazo do Run mais a folga; sem prazo, uma hora. scopes
+// são as ferramentas autorizadas (`tool:<nome>`), lidas da versão publicada.
+func (s *ContextSigner) Sign(org, user, run, agentVersion uuid.UUID, deadline *time.Time, scopes []string) (string, error) {
 	now := s.now()
 	exp := now.Add(time.Hour)
 	if deadline != nil {
 		exp = deadline.Add(contextTokenGrace)
 	}
+	if scopes == nil {
+		scopes = []string{}
+	}
 	claims := contextClaims{
-		Org: org.String(), Run: run.String(), AGV: agentVersion.String(), Scopes: []string{},
+		Org: org.String(), Run: run.String(), AGV: agentVersion.String(), Scopes: scopes,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    contextIssuer,
 			Subject:   user.String(),

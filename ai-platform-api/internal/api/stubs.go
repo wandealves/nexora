@@ -13,23 +13,7 @@ import (
 	"github.com/wandealves/nexora/ai-platform-api/internal/api/gen"
 )
 
-func (*Server) CancelTask(context.Context, gen.CancelTaskRequestObject) (gen.CancelTaskResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) CreateMemory(context.Context, gen.CreateMemoryRequestObject) (gen.CreateMemoryResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) CreateTask(context.Context, gen.CreateTaskRequestObject) (gen.CreateTaskResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
 func (*Server) CreateWorkspace(context.Context, gen.CreateWorkspaceRequestObject) (gen.CreateWorkspaceResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) DeleteMemory(context.Context, gen.DeleteMemoryRequestObject) (gen.DeleteMemoryResponseObject, error) {
 	return nil, ErrNotImplemented
 }
 
@@ -37,34 +21,6 @@ func (*Server) DeleteWorkspace(context.Context, gen.DeleteWorkspaceRequestObject
 	return nil, ErrNotImplemented
 }
 
-func (*Server) GetOrganization(context.Context, gen.GetOrganizationRequestObject) (gen.GetOrganizationResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) GetTask(context.Context, gen.GetTaskRequestObject) (gen.GetTaskResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) GetUsage(context.Context, gen.GetUsageRequestObject) (gen.GetUsageResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) ListMemories(context.Context, gen.ListMemoriesRequestObject) (gen.ListMemoriesResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) ListTaskExecutions(context.Context, gen.ListTaskExecutionsRequestObject) (gen.ListTaskExecutionsResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) ListTasks(context.Context, gen.ListTasksRequestObject) (gen.ListTasksResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
 func (*Server) UpdateWorkspace(context.Context, gen.UpdateWorkspaceRequestObject) (gen.UpdateWorkspaceResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) UpdateOrganization(context.Context, gen.UpdateOrganizationRequestObject) (gen.UpdateOrganizationResponseObject, error) {
 	return nil, ErrNotImplemented
 }

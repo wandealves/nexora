@@ -41,6 +41,10 @@ type Config struct {
 	// (ENGINE_CONTEXT_PRIVATE_KEY em base64); o engine só tem a pública.
 	EngineContextKeyPEM []byte
 	DispatchInterval    time.Duration
+
+	// Embeddings da plataforma (Ollama /api/embed), os mesmos do engine.
+	EmbeddingsURL   string
+	EmbeddingsModel string
 }
 
 func Load() (Config, error) {
@@ -55,6 +59,8 @@ func Load() (Config, error) {
 		CredentialsKeyID:     get("CREDENTIALS_KEY_ID", "c1"),
 		CredentialsKeys:      map[string][]byte{},
 		ProviderAllowedHosts: list("PROVIDER_ALLOWED_HOSTS"),
+		EmbeddingsURL:        get("EMBEDDINGS_URL", "http://localhost:11434"),
+		EmbeddingsModel:      get("EMBEDDINGS_MODEL", "bge-m3"),
 	}
 	var errs []error
 	if c.DatabaseURL == "" {

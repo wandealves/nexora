@@ -16,15 +16,19 @@ import (
 
 	"github.com/wandealves/nexora/ai-platform-api/internal/api"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/agents"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/billing"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/conversations"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/identity"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/memories"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/organizations"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/providers"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/runs"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/tasks"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/broker"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/config"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/db"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/egress"
+	"github.com/wandealves/nexora/ai-platform-api/internal/platform/embeddings"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/secrets"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/telemetry"
 )
@@ -116,16 +120,20 @@ func run() error {
 	go runSvc.RunDispatcher(ctx, cfg.DispatchInterval)
 
 	handler, err := api.NewServer(api.Deps{
-		Log:            log,
-		DB:             pool,
-		RedisAddr:      cfg.RedisAddr,
-		RabbitMQAddr:   cfg.RabbitMQAddr,
-		Tokens:         tokens,
-		Identity:       identity.NewHandlers(idSvc, cfg.CookieSecure, cfg.AllowedOrigins),
-		Providers:      providers.NewHandlers(provSvc),
-		Agents:         agents.NewHandlers(agents.NewService(pool, log)),
-		Conversations:  conversations.NewHandlers(convSvc, runSvc),
-		Organizations:  organizations.NewHandlers(pool),
+		Log:           log,
+		DB:            pool,
+		RedisAddr:     cfg.RedisAddr,
+		RabbitMQAddr:  cfg.RabbitMQAddr,
+		Tokens:        tokens,
+		Identity:      identity.NewHandlers(idSvc, cfg.CookieSecure, cfg.AllowedOrigins),
+		Providers:     providers.NewHandlers(provSvc),
+		Agents:        agents.NewHandlers(agents.NewService(pool, log)),
+		Conversations: conversations.NewHandlers(convSvc, runSvc),
+		Organizations: organizations.NewHandlers(pool),
+		Tasks:         tasks.NewHandlers(tasks.NewService(pool, rdb, runSvc, log)),
+		Memories: memories.NewHandlers(memories.NewService(pool,
+			embeddings.New(cfg.EmbeddingsURL, cfg.EmbeddingsModel, nil), log)),
+		Billing:        billing.NewHandlers(billing.NewService(pool)),
 		TrustedProxies: cfg.TrustedProxies,
 	}).Handler()
 	if err != nil {

@@ -62,6 +62,17 @@ func (q *Queries) AgentForConversation(ctx context.Context, id uuid.UUID) (Agent
 	return i, err
 }
 
+const agentVersionSnapshot = `-- name: AgentVersionSnapshot :one
+SELECT snapshot FROM agent_versions WHERE id = $1
+`
+
+func (q *Queries) AgentVersionSnapshot(ctx context.Context, id uuid.UUID) ([]byte, error) {
+	row := q.db.QueryRow(ctx, agentVersionSnapshot, id)
+	var snapshot []byte
+	err := row.Scan(&snapshot)
+	return snapshot, err
+}
+
 const archiveConversation = `-- name: ArchiveConversation :execrows
 UPDATE conversations SET status = 'archived' WHERE id = $1 AND status = 'active'
 `
@@ -272,11 +283,12 @@ func (q *Queries) InsertConversation(ctx context.Context, arg InsertConversation
 }
 
 const insertRun = `-- name: InsertRun :exec
-INSERT INTO task_executions (id, organization_id, owner_user_id, conversation_id, agent_version_id,
-                             idempotency_key, limits, deadline, correlation_id, last_published_at)
+INSERT INTO task_executions (id, organization_id, owner_user_id, conversation_id, task_id,
+                             agent_version_id, idempotency_key, limits, deadline, correlation_id,
+                             last_published_at)
 VALUES ($1, $2, $3, $4,
-        $5, $6, $7,
-        $8, $9, now())
+        $5, $6, $7, $8,
+        $9, $10, now())
 `
 
 type InsertRunParams struct {
@@ -284,6 +296,7 @@ type InsertRunParams struct {
 	OrganizationID uuid.UUID
 	OwnerUserID    uuid.UUID
 	ConversationID *uuid.UUID
+	TaskID         *uuid.UUID
 	AgentVersionID uuid.UUID
 	IdempotencyKey string
 	Limits         []byte
@@ -291,12 +304,14 @@ type InsertRunParams struct {
 	CorrelationID  string
 }
 
+// Run de conversa (conversation_id) ou de tarefa (task_id), nunca os dois.
 func (q *Queries) InsertRun(ctx context.Context, arg InsertRunParams) error {
 	_, err := q.db.Exec(ctx, insertRun,
 		arg.ID,
 		arg.OrganizationID,
 		arg.OwnerUserID,
 		arg.ConversationID,
+		arg.TaskID,
 		arg.AgentVersionID,
 		arg.IdempotencyKey,
 		arg.Limits,

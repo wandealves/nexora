@@ -239,7 +239,7 @@ func (s *Service) Send(ctx context.Context, p tenancy.Principal, id uuid.UUID, c
 			return err
 		}
 
-		limits, timeout, err := snapshotLimits(agent.VersionSnapshot)
+		limits, timeout, err := runs.SnapshotLimits(agent.VersionSnapshot)
 		if err != nil {
 			return err
 		}
@@ -283,11 +283,15 @@ func (s *Service) Send(ctx context.Context, p tenancy.Principal, id uuid.UUID, c
 		if err != nil {
 			return err
 		}
+		scopes, err := runs.ToolScopes(agent.VersionSnapshot)
+		if err != nil {
+			return err
+		}
 		out = SendResult{Message: Message(msg), Run: run}
 		ref = runs.RunRef{
-			OrganizationID: p.OrganizationID, UserID: p.UserID, RunID: runID, ConversationID: id,
-			InputMessageID: msg.ID, AgentVersionID: run.AgentVersionID, IdempotencyKey: key,
-			Limits: limits, Deadline: run.Deadline, CorrelationID: correlation,
+			OrganizationID: p.OrganizationID, UserID: p.UserID, RunID: runID, ConversationID: &id,
+			InputMessageID: &msg.ID, AgentVersionID: run.AgentVersionID, IdempotencyKey: key,
+			Limits: limits, Deadline: run.Deadline, CorrelationID: correlation, Scopes: scopes,
 		}
 		fresh = true
 		return nil
@@ -377,23 +381,6 @@ func (s *Service) Stop(ctx context.Context, p tenancy.Principal, id uuid.UUID) (
 }
 
 // ============================================================ auxiliares
-
-type snapshotOnlyLimits struct {
-	Limits runs.Limits `json:"limits"`
-}
-
-func snapshotLimits(raw []byte) (json.RawMessage, int, error) {
-	var s snapshotOnlyLimits
-	if err := json.Unmarshal(raw, &s); err != nil {
-		return nil, 0, fmt.Errorf("conversations: snapshot inválido: %w", err)
-	}
-	timeout := s.Limits.TimeoutSeconds
-	if timeout <= 0 {
-		timeout = 300
-	}
-	limits, err := json.Marshal(s.Limits)
-	return limits, timeout, err
-}
 
 // mapRunInsert traduz a corrida entre dois envios simultâneos na mesma
 // conversa: o índice de Run ativo por conversa (ou a chave de

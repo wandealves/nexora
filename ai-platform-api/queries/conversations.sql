@@ -74,11 +74,16 @@ SELECT id, conversation_id, role, content, tool_calls, tool_call_id, run_id, cre
 FROM messages WHERE id = $1;
 
 -- name: InsertRun :exec
-INSERT INTO task_executions (id, organization_id, owner_user_id, conversation_id, agent_version_id,
-                             idempotency_key, limits, deadline, correlation_id, last_published_at)
-VALUES (sqlc.arg(id), sqlc.arg(organization_id), sqlc.arg(owner_user_id), sqlc.arg(conversation_id),
-        sqlc.arg(agent_version_id), sqlc.arg(idempotency_key), sqlc.arg(limits),
+-- Run de conversa (conversation_id) ou de tarefa (task_id), nunca os dois.
+INSERT INTO task_executions (id, organization_id, owner_user_id, conversation_id, task_id,
+                             agent_version_id, idempotency_key, limits, deadline, correlation_id,
+                             last_published_at)
+VALUES (sqlc.arg(id), sqlc.arg(organization_id), sqlc.arg(owner_user_id), sqlc.narg(conversation_id),
+        sqlc.narg(task_id), sqlc.arg(agent_version_id), sqlc.arg(idempotency_key), sqlc.arg(limits),
         sqlc.arg(deadline), sqlc.arg(correlation_id), now());
+
+-- name: AgentVersionSnapshot :one
+SELECT snapshot FROM agent_versions WHERE id = $1;
 
 -- name: RunInputMessage :one
 -- Mensagem do usuário que iniciou o Run (para republicar o comando).

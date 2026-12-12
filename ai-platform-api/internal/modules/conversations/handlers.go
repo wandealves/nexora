@@ -9,7 +9,6 @@ import (
 	"github.com/wandealves/nexora/ai-platform-api/internal/api/problem"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/runs"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/tenancy"
-	"github.com/wandealves/nexora/ai-platform-api/internal/store"
 )
 
 // Handlers implementa as operações de conversas e GET /runs/{id}.
@@ -138,7 +137,7 @@ func (h *Handlers) SendMessage(ctx context.Context, req gen.SendMessageRequestOb
 	var verr *ValidationError
 	switch {
 	case err == nil:
-		return gen.SendMessage202JSONResponse{Message: message(res.Message), Run: run(res.Run)}, nil
+		return gen.SendMessage202JSONResponse{Message: message(res.Message), Run: runs.ToAPI(res.Run)}, nil
 	case errors.As(err, &verr):
 		return gen.SendMessage400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse: problem.BadRequest(problem.Validation(verr.Fields))}, nil
 	case errors.Is(err, ErrNotFound):
@@ -164,7 +163,7 @@ func (h *Handlers) StopConversation(ctx context.Context, req gen.StopConversatio
 	r, err := h.svc.Stop(ctx, p, req.Id)
 	switch {
 	case err == nil:
-		return gen.StopConversation202JSONResponse(run(r)), nil
+		return gen.StopConversation202JSONResponse(runs.ToAPI(r)), nil
 	case errors.Is(err, ErrNotFound):
 		return gen.StopConversation404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: errConversationNotFound}, nil
 	case errors.Is(err, ErrNoActiveRun):
@@ -198,7 +197,7 @@ func (h *Handlers) GetRun(ctx context.Context, req gen.GetRunRequestObject) (gen
 	r, err := h.runs.Get(ctx, p, req.Id)
 	switch {
 	case err == nil:
-		return gen.GetRun200JSONResponse(run(r)), nil
+		return gen.GetRun200JSONResponse(runs.ToAPI(r)), nil
 	case errors.Is(err, runs.ErrNotFound):
 		return gen.GetRun404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: errRunNotFound}, nil
 	default:
@@ -221,18 +220,4 @@ func message(m Message) gen.Message {
 		Id: m.ID, ConversationId: m.ConversationID, Role: gen.MessageRole(m.Role), Content: m.Content,
 		RunId: m.RunID, ToolCallId: m.ToolCallID, CreatedAt: m.CreatedAt,
 	}
-}
-
-func run(r Run) gen.Run {
-	out := gen.Run{
-		Id: r.ID, TaskId: r.TaskID, ConversationId: r.ConversationID, AgentVersionId: r.AgentVersionID,
-		Status: gen.RunStatus(r.Status), ErrorCode: r.ErrorCode, ErrorMessage: r.ErrorMessage,
-		CreatedAt: r.CreatedAt, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt,
-	}
-	if r.InputTokens > 0 || r.OutputTokens > 0 || r.Status != store.RunStatusQueued {
-		out.Usage = &gen.RunUsage{
-			InputTokens: int(r.InputTokens), OutputTokens: int(r.OutputTokens), CostUsd: gen.Decimal(r.CostUsd),
-		}
-	}
-	return out
 }
