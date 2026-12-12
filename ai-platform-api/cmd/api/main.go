@@ -15,7 +15,9 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/wandealves/nexora/ai-platform-api/internal/api"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/agentfiles"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/agents"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/approvals"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/billing"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/conversations"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/identity"
@@ -29,6 +31,7 @@ import (
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/db"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/egress"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/embeddings"
+	"github.com/wandealves/nexora/ai-platform-api/internal/platform/runner"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/secrets"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/telemetry"
 )
@@ -118,6 +121,8 @@ func run() error {
 	runSvc := runs.NewService(pool, rdb, pub, signer, log)
 	convSvc := conversations.NewService(pool, rdb, runSvc, log)
 	go runSvc.RunDispatcher(ctx, cfg.DispatchInterval)
+	approvalSvc := approvals.NewService(pool, runSvc, log)
+	go approvalSvc.RunExpirer(ctx, cfg.DispatchInterval)
 
 	handler, err := api.NewServer(api.Deps{
 		Log:           log,
@@ -133,7 +138,10 @@ func run() error {
 		Tasks:         tasks.NewHandlers(tasks.NewService(pool, rdb, runSvc, log)),
 		Memories: memories.NewHandlers(memories.NewService(pool,
 			embeddings.New(cfg.EmbeddingsURL, cfg.EmbeddingsModel, nil), log)),
-		Billing:        billing.NewHandlers(billing.NewService(pool)),
+		Billing: billing.NewHandlers(billing.NewService(pool)),
+		AgentFiles: agentfiles.NewHandlers(pool,
+			runner.New(cfg.RunnerURL, cfg.RunnerToken, nil), log),
+		Approvals:      approvals.NewHandlers(approvalSvc),
 		TrustedProxies: cfg.TrustedProxies,
 	}).Handler()
 	if err != nil {

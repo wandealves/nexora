@@ -45,6 +45,10 @@ type Config struct {
 	// Embeddings da plataforma (Ollama /api/embed), os mesmos do engine.
 	EmbeddingsURL   string
 	EmbeddingsModel string
+
+	// sandbox-runner (arquivos dos agentes). Vazio: a tela Arquivos responde 503.
+	RunnerURL   string
+	RunnerToken string
 }
 
 func Load() (Config, error) {
@@ -61,6 +65,8 @@ func Load() (Config, error) {
 		ProviderAllowedHosts: list("PROVIDER_ALLOWED_HOSTS"),
 		EmbeddingsURL:        get("EMBEDDINGS_URL", "http://localhost:11434"),
 		EmbeddingsModel:      get("EMBEDDINGS_MODEL", "bge-m3"),
+		RunnerURL:            get("RUNNER_URL", "http://localhost:8100"),
+		RunnerToken:          os.Getenv("RUNNER_TOKEN"),
 	}
 	var errs []error
 	if c.DatabaseURL == "" {

@@ -43,6 +43,8 @@ tags:
     description: Catálogo de ferramentas
   - name: memories
     description: Memória persistente
+  - name: approvals
+    description: Aprovação de ações de risco pedidas pelos agentes (Approval Center)
   - name: usage
     description: Consumo de tokens e custo
 
@@ -490,6 +492,95 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/agents/{id}/files:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [agents]
+      operationId: listAgentFiles
+      summary: Lista os arquivos do workspace do agente
+      description: |
+        Pasta própria do agente, onde as ferramentas fs_* e shell_exec
+        trabalham. A pasta interna `.nexora` (histórico e lixeira) só aparece
+        com `internal=true`.
+      parameters:
+        - $ref: "#/components/parameters/FilePathOptional"
+        - name: recursive
+          in: query
+          schema: { type: boolean, default: false }
+        - name: internal
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Itens da pasta
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentFileList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [agents]
+      operationId: deleteAgentFile
+      summary: Move um arquivo ou pasta para a lixeira (.nexora/trash)
+      parameters:
+        - $ref: "#/components/parameters/FilePath"
+      responses:
+        "204": { description: Movido para a lixeira }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/agents/{id}/files/content:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [agents]
+      operationId: downloadAgentFile
+      summary: Baixa um arquivo do workspace do agente
+      parameters:
+        - $ref: "#/components/parameters/FilePath"
+      responses:
+        "200":
+          description: Conteúdo do arquivo
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      tags: [agents]
+      operationId: uploadAgentFile
+      summary: Envia (cria ou substitui) um arquivo no workspace do agente
+      description: Até 10 MB. A versão anterior fica em `.nexora/history`.
+      parameters:
+        - $ref: "#/components/parameters/FilePath"
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: Gravado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentFileWritten" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/BadRequest" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
         default: { $ref: "#/components/responses/Error" }
 
   /api/v1/agents/{id}/versions:
@@ -1051,6 +1142,88 @@ paths:
         default: { $ref: "#/components/responses/Error" }
 
   # --------------------------------------------------------------- tools
+  /api/v1/approvals:
+    get:
+      tags: [approvals]
+      operationId: listApprovals
+      summary: Lista os pedidos de aprovação do usuário
+      description: Os 100 mais recentes, filtrados por status (padrão pending).
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/ApprovalStatus" }
+      responses:
+        "200":
+          description: Pedidos
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApprovalList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/approvals/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [approvals]
+      operationId: getApproval
+      summary: Detalhe de um pedido de aprovação
+      responses:
+        "200":
+          description: Pedido
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Approval" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/approvals/{id}/approve:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [approvals]
+      operationId: approveApproval
+      summary: Aprova a ação e retoma a execução
+      description: |
+        Vale só para o pedido pendente e não vencido (senão 409
+        `approval_not_pending` ou `approval_expired`). A execução volta à fila
+        e a ferramenta roda com exatamente os argumentos mostrados.
+      responses:
+        "200":
+          description: Aprovado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Approval" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/approvals/{id}/reject:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [approvals]
+      operationId: rejectApproval
+      summary: Recusa a ação; o agente recebe a recusa e o motivo
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ApprovalDecision" }
+      responses:
+        "200":
+          description: Recusado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Approval" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Error" }
+
   /api/v1/tools:
     get:
       tags: [tools]
@@ -1193,6 +1366,18 @@ components:
         Revisão do rascunho que o cliente editou (`draft_revision`). Se outra
         gravação veio antes, responde 409 `stale_revision`.
       schema: { type: string, maxLength: 32 }
+    FilePath:
+      name: path
+      in: query
+      required: true
+      description: "Caminho relativo ao workspace do agente, por exemplo docs/notas.md"
+      schema: { type: string, minLength: 1, maxLength: 1024 }
+    FilePathOptional:
+      name: path
+      in: query
+      required: false
+      description: Pasta relativa ao workspace do agente (vazio = raiz)
+      schema: { type: string, maxLength: 1024 }
     Limit:
       name: limit
       in: query
@@ -1418,7 +1603,10 @@ components:
       enum: [draft, active, paused, archived]
     AutonomyLevel:
       type: string
-      description: No MVP só `assistant` e `assisted` são aceitos.
+      description: |
+        Quanto o agente age sem pedir aprovação. read/draft: sempre
+        automático. write: automático a partir de controlled_autonomous.
+        destructive: só em proactive. external_irreversible: sempre pede.
       enum: [assistant, assisted, controlled_autonomous, proactive]
     AgentLimits:
       type: object
@@ -1735,6 +1923,8 @@ components:
         - message.completed
         - tool.called
         - tool.completed
+        - approval.requested
+        - approval.decided
         - usage.recorded
         - run.error
     ConversationEvent:
@@ -1761,7 +1951,7 @@ components:
     # ------------------------------------------------------ runs/tasks
     RunStatus:
       type: string
-      description: "`waiting_for_approval` e `waiting_for_input` não ocorrem no MVP."
+      description: "`waiting_for_approval`: parado até o dono decidir um pedido (Approval Center). `waiting_for_input` ainda não ocorre."
       enum: [queued, running, waiting_for_approval, waiting_for_input, succeeded, failed, cancelled, timed_out]
     RunUsage:
       type: object
@@ -1832,6 +2022,66 @@ components:
         next_cursor: { type: string, nullable: true }
 
     # ----------------------------------------------------------- tools
+    ApprovalStatus:
+      type: string
+      enum: [pending, approved, rejected, expired, cancelled]
+    Approval:
+      type: object
+      required: [id, run_id, agent_id, agent_name, tool_name, tool_version, risk, arguments, status, expires_at, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        run_id: { type: string, format: uuid }
+        agent_id: { type: string, format: uuid }
+        agent_name: { type: string }
+        conversation_id: { type: string, format: uuid, nullable: true }
+        task_id: { type: string, format: uuid, nullable: true }
+        tool_name: { type: string }
+        tool_version: { type: string }
+        risk: { $ref: "#/components/schemas/ToolRisk" }
+        arguments:
+          type: object
+          additionalProperties: true
+          description: Argumentos da chamada (textos muito longos aparecem cortados).
+        status: { $ref: "#/components/schemas/ApprovalStatus" }
+        reason: { type: string, nullable: true }
+        decided_at: { type: string, format: date-time, nullable: true }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+    ApprovalList:
+      type: object
+      required: [items, pending_count]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Approval" }
+        pending_count: { type: integer, minimum: 0 }
+    ApprovalDecision:
+      type: object
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 1000 }
+    AgentFile:
+      type: object
+      required: [path, type, size, modified]
+      properties:
+        path: { type: string }
+        type: { type: string, enum: [file, dir, symlink] }
+        size: { type: integer, format: int64 }
+        modified: { type: string, format: date-time }
+    AgentFileList:
+      type: object
+      required: [entries, truncated]
+      properties:
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/AgentFile" }
+        truncated: { type: boolean }
+    AgentFileWritten:
+      type: object
+      required: [existed, bytes]
+      properties:
+        existed: { type: boolean }
+        bytes: { type: integer }
     ToolRisk:
       type: string
       enum: [read, draft, write, destructive, external_irreversible]
@@ -1850,7 +2100,7 @@ components:
           description: JSON Schema dos argumentos
         available:
           type: boolean
-          description: false quando o risco não é permitido no plano atual (MVP só read/draft)
+          description: false quando o risco da ferramenta não é aceito pela plataforma (hoje todos são; o Approval Center pede aprovação conforme a autonomia do agente)
     ToolList:
       type: object
       required: [items]

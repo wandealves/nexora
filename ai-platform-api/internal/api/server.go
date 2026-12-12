@@ -13,7 +13,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wandealves/nexora/ai-platform-api/internal/api/gen"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/agentfiles"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/agents"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/approvals"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/billing"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/conversations"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/identity"
@@ -41,6 +43,8 @@ type Deps struct {
 	Tasks          *tasks.Handlers
 	Memories       *memories.Handlers
 	Billing        *billing.Handlers
+	AgentFiles     *agentfiles.Handlers
+	Approvals      *approvals.Handlers
 	TrustedProxies []netip.Prefix
 }
 
@@ -55,6 +59,8 @@ type Server struct {
 	*tasksHandlers
 	*memoriesHandlers
 	*billingHandlers
+	*agentFilesHandlers
+	*approvalsHandlers
 	deps Deps
 }
 
@@ -68,6 +74,8 @@ type (
 	tasksHandlers         = tasks.Handlers
 	memoriesHandlers      = memories.Handlers
 	billingHandlers       = billing.Handlers
+	agentFilesHandlers    = agentfiles.Handlers
+	approvalsHandlers     = approvals.Handlers
 )
 
 var _ gen.StrictServerInterface = (*Server)(nil)
@@ -77,7 +85,8 @@ func NewServer(d Deps) *Server {
 		identityHandlers: d.Identity, providersHandlers: d.Providers,
 		agentsHandlers: d.Agents, conversationsHandlers: d.Conversations,
 		organizationsHandlers: d.Organizations, tasksHandlers: d.Tasks,
-		memoriesHandlers: d.Memories, billingHandlers: d.Billing, deps: d,
+		memoriesHandlers: d.Memories, billingHandlers: d.Billing,
+		agentFilesHandlers: d.AgentFiles, approvalsHandlers: d.Approvals, deps: d,
 	}
 }
 

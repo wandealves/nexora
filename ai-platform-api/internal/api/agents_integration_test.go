@@ -153,7 +153,7 @@ func TestAgentValidation(t *testing.T) {
 	cases := map[string]map[string]any{
 		"model_id":                     {"model_id": caioModel},
 		"fallback_model_id":            {"fallback_model_id": e.model},
-		"autonomy_level":               {"autonomy_level": "proactive"},
+		"autonomy_level":               {"autonomy_level": "turbo"},
 		"name":                         {"name": "  "},
 		"instructions":                 {"instructions": ""},
 		"limits.max_iterations":        {"limits": map[string]any{"max_iterations": 51}},
@@ -225,7 +225,7 @@ func TestAgentConcurrentEditsAndTools(t *testing.T) {
 	}
 
 	cat := e.do(t, "GET", "/api/v1/tools", e.ana.token, nil, nil)
-	if n := len(cat.body["items"].([]any)); n != 5 {
+	if n := len(cat.body["items"].([]any)); n != 11 {
 		t.Fatalf("catálogo: %v", cat.body)
 	}
 

@@ -332,6 +332,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Lista os arquivos do workspace do agente
+         * @description Pasta própria do agente, onde as ferramentas fs_* e shell_exec
+         *     trabalham. A pasta interna `.nexora` (histórico e lixeira) só aparece
+         *     com `internal=true`.
+         */
+        get: operations["listAgentFiles"];
+        put?: never;
+        post?: never;
+        /** Move um arquivo ou pasta para a lixeira (.nexora/trash) */
+        delete: operations["deleteAgentFile"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{id}/files/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** Baixa um arquivo do workspace do agente */
+        get: operations["downloadAgentFile"];
+        /**
+         * Envia (cria ou substitui) um arquivo no workspace do agente
+         * @description Até 10 MB. A versão anterior fica em `.nexora/history`.
+         */
+        put: operations["uploadAgentFile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{id}/versions": {
         parameters: {
             query?: never;
@@ -724,6 +772,88 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lista os pedidos de aprovação do usuário
+         * @description Os 100 mais recentes, filtrados por status (padrão pending).
+         */
+        get: operations["listApprovals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approvals/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** Detalhe de um pedido de aprovação */
+        get: operations["getApproval"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approvals/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Aprova a ação e retoma a execução
+         * @description Vale só para o pedido pendente e não vencido (senão 409
+         *     `approval_not_pending` ou `approval_expired`). A execução volta à fila
+         *     e a ferramenta roda com exatamente os argumentos mostrados.
+         */
+        post: operations["approveApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approvals/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Recusa a ação; o agente recebe a recusa e o motivo */
+        post: operations["rejectApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tools": {
         parameters: {
             query?: never;
@@ -928,7 +1058,9 @@ export interface components {
         /** @enum {string} */
         AgentStatus: "draft" | "active" | "paused" | "archived";
         /**
-         * @description No MVP só `assistant` e `assisted` são aceitos.
+         * @description Quanto o agente age sem pedir aprovação. read/draft: sempre
+         *     automático. write: automático a partir de controlled_autonomous.
+         *     destructive: só em proactive. external_irreversible: sempre pede.
          * @enum {string}
          */
         AutonomyLevel: "assistant" | "assisted" | "controlled_autonomous" | "proactive";
@@ -1177,7 +1309,7 @@ export interface components {
             run: components["schemas"]["Run"];
         };
         /** @enum {string} */
-        ConversationEventType: "run.status_changed" | "message.delta" | "message.completed" | "tool.called" | "tool.completed" | "usage.recorded" | "run.error";
+        ConversationEventType: "run.status_changed" | "message.delta" | "message.completed" | "tool.called" | "tool.completed" | "approval.requested" | "approval.decided" | "usage.recorded" | "run.error";
         /**
          * @description Conteúdo do campo `data` de cada evento SSE. `data` por tipo:
          *     - `run.status_changed`: `{status, error_code?}`
@@ -1200,7 +1332,7 @@ export interface components {
             };
         };
         /**
-         * @description `waiting_for_approval` e `waiting_for_input` não ocorrem no MVP.
+         * @description `waiting_for_approval`: parado até o dono decidir um pedido (Approval Center). `waiting_for_input` ainda não ocorre.
          * @enum {string}
          */
         RunStatus: "queued" | "running" | "waiting_for_approval" | "waiting_for_input" | "succeeded" | "failed" | "cancelled" | "timed_out";
@@ -1263,6 +1395,60 @@ export interface components {
             next_cursor?: string | null;
         };
         /** @enum {string} */
+        ApprovalStatus: "pending" | "approved" | "rejected" | "expired" | "cancelled";
+        Approval: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            run_id: string;
+            /** Format: uuid */
+            agent_id: string;
+            agent_name: string;
+            /** Format: uuid */
+            conversation_id?: string | null;
+            /** Format: uuid */
+            task_id?: string | null;
+            tool_name: string;
+            tool_version: string;
+            risk: components["schemas"]["ToolRisk"];
+            /** @description Argumentos da chamada (textos muito longos aparecem cortados). */
+            arguments: {
+                [key: string]: unknown;
+            };
+            status: components["schemas"]["ApprovalStatus"];
+            reason?: string | null;
+            /** Format: date-time */
+            decided_at?: string | null;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ApprovalList: {
+            items: components["schemas"]["Approval"][];
+            pending_count: number;
+        };
+        ApprovalDecision: {
+            reason?: string;
+        };
+        AgentFile: {
+            path: string;
+            /** @enum {string} */
+            type: "file" | "dir" | "symlink";
+            /** Format: int64 */
+            size: number;
+            /** Format: date-time */
+            modified: string;
+        };
+        AgentFileList: {
+            entries: components["schemas"]["AgentFile"][];
+            truncated: boolean;
+        };
+        AgentFileWritten: {
+            existed: boolean;
+            bytes: number;
+        };
+        /** @enum {string} */
         ToolRisk: "read" | "draft" | "write" | "destructive" | "external_irreversible";
         Tool: {
             name: string;
@@ -1274,7 +1460,7 @@ export interface components {
             input_schema: {
                 [key: string]: unknown;
             };
-            /** @description false quando o risco não é permitido no plano atual (MVP só read/draft) */
+            /** @description false quando o risco da ferramenta não é aceito pela plataforma (hoje todos são; o Approval Center pede aprovação conforme a autonomia do agente) */
             available: boolean;
         };
         ToolList: {
@@ -1422,6 +1608,10 @@ export interface components {
          *     gravação veio antes, responde 409 `stale_revision`.
          */
         DraftRevision: string;
+        /** @description Caminho relativo ao workspace do agente, por exemplo docs/notas.md */
+        FilePath: string;
+        /** @description Pasta relativa ao workspace do agente (vazio = raiz) */
+        FilePathOptional: string;
         Limit: number;
         /** @description Valor opaco de `next_cursor` da página anterior */
         Cursor: string;
@@ -2073,6 +2263,131 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listAgentFiles: {
+        parameters: {
+            query?: {
+                /** @description Pasta relativa ao workspace do agente (vazio = raiz) */
+                path?: components["parameters"]["FilePathOptional"];
+                recursive?: boolean;
+                internal?: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Itens da pasta */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentFileList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteAgentFile: {
+        parameters: {
+            query: {
+                /** @description Caminho relativo ao workspace do agente, por exemplo docs/notas.md */
+                path: components["parameters"]["FilePath"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Movido para a lixeira */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    downloadAgentFile: {
+        parameters: {
+            query: {
+                /** @description Caminho relativo ao workspace do agente, por exemplo docs/notas.md */
+                path: components["parameters"]["FilePath"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Conteúdo do arquivo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["ServiceUnavailable"];
+            default: components["responses"]["Error"];
+        };
+    };
+    uploadAgentFile: {
+        parameters: {
+            query: {
+                /** @description Caminho relativo ao workspace do agente, por exemplo docs/notas.md */
+                path: components["parameters"]["FilePath"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Gravado */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentFileWritten"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["BadRequest"];
+            503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Error"];
         };
     };
@@ -2843,6 +3158,112 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listApprovals: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["ApprovalStatus"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pedidos */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pedido */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Approval"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    approveApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Aprovado */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Approval"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            default: components["responses"]["Error"];
+        };
+    };
+    rejectApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ApprovalDecision"];
+            };
+        };
+        responses: {
+            /** @description Recusado */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Approval"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             default: components["responses"]["Error"];
         };
     };

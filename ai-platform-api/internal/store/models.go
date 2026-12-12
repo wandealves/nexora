@@ -58,6 +58,51 @@ func (ns NullAgentStatus) Value() (driver.Value, error) {
 	return string(ns.AgentStatus), nil
 }
 
+type ApprovalStatus string
+
+const (
+	ApprovalStatusPending   ApprovalStatus = "pending"
+	ApprovalStatusApproved  ApprovalStatus = "approved"
+	ApprovalStatusRejected  ApprovalStatus = "rejected"
+	ApprovalStatusExpired   ApprovalStatus = "expired"
+	ApprovalStatusCancelled ApprovalStatus = "cancelled"
+)
+
+func (e *ApprovalStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = ApprovalStatus(s)
+	case string:
+		*e = ApprovalStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for ApprovalStatus: %T", src)
+	}
+	return nil
+}
+
+type NullApprovalStatus struct {
+	ApprovalStatus ApprovalStatus
+	Valid          bool // Valid is true if ApprovalStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullApprovalStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.ApprovalStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.ApprovalStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullApprovalStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.ApprovalStatus), nil
+}
+
 type AutonomyLevel string
 
 const (
@@ -573,6 +618,28 @@ type AiProvider struct {
 	UpdatedAt      time.Time
 }
 
+type Approval struct {
+	ID               uuid.UUID
+	OrganizationID   uuid.UUID
+	OwnerUserID      uuid.UUID
+	RunID            uuid.UUID
+	AgentID          uuid.UUID
+	ConversationID   *uuid.UUID
+	TaskID           *uuid.UUID
+	ToolCallID       string
+	ToolName         string
+	ToolVersion      string
+	Risk             string
+	ArgumentsPreview []byte
+	PayloadHash      string
+	Status           ApprovalStatus
+	Reason           *string
+	DecidedBy        *uuid.UUID
+	DecidedAt        *time.Time
+	ExpiresAt        time.Time
+	CreatedAt        time.Time
+}
+
 type AuditLog struct {
 	ID             uuid.UUID
 	OrganizationID uuid.UUID
@@ -746,6 +813,7 @@ type TaskExecution struct {
 	UpdatedAt       time.Time
 	PublishAttempts int32
 	LastPublishedAt *time.Time
+	WaitingSince    *time.Time
 }
 
 type ToolExecution struct {

@@ -277,12 +277,15 @@ func (s *Service) Cancel(ctx context.Context, p tenancy.Principal, id uuid.UUID)
 		if err != nil {
 			return err
 		}
-		if active.Status == store.RunStatusQueued {
+		if active.Status == store.RunStatusQueued || active.Status == store.RunStatusWaitingForApproval {
 			code, msg := "cancelled", "Tarefa cancelada pelo usuário."
 			if _, err := q.FinishRun(ctx, store.FinishRunParams{
-				ID: active.ID, Expected: store.RunStatusQueued, Status: store.RunStatusCancelled,
+				ID: active.ID, Expected: active.Status, Status: store.RunStatusCancelled,
 				ErrorCode: &code, ErrorMessage: &msg,
 			}); err != nil {
+				return err
+			}
+			if _, err := q.CancelRunApprovals(ctx, active.ID); err != nil {
 				return err
 			}
 		}

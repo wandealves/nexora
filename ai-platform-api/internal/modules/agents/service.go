@@ -121,10 +121,9 @@ func validateDraft(in gen.AgentInput) (draft, error) {
 
 	if in.AutonomyLevel != nil {
 		switch *in.AutonomyLevel {
-		case gen.AutonomyLevelAssistant, gen.AutonomyLevelAssisted:
+		case gen.AutonomyLevelAssistant, gen.AutonomyLevelAssisted,
+			gen.AutonomyLevelControlledAutonomous, gen.AutonomyLevelProactive:
 			d.autonomy = store.AutonomyLevel(*in.AutonomyLevel)
-		case gen.AutonomyLevelControlledAutonomous, gen.AutonomyLevelProactive:
-			v.add("autonomy_level", "disponível só depois do Approval Center; use assistant ou assisted")
 		default:
 			v.add("autonomy_level", "valor inválido")
 		}

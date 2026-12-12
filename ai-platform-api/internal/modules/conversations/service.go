@@ -329,8 +329,9 @@ func (s *Service) replay(ctx context.Context, q *store.Queries, conversation, ru
 	return nil
 }
 
-// Stop interrompe o Run ativo. Na fila, o Go cancela direto; em execução,
-// grava a flag que o engine consulta e o engine faz a transição.
+// Stop interrompe o Run ativo. Na fila ou esperando aprovação (nenhum
+// worker com ele), o Go cancela direto; em execução, grava a flag que o
+// engine consulta e o engine faz a transição.
 func (s *Service) Stop(ctx context.Context, p tenancy.Principal, id uuid.UUID) (Run, error) {
 	var (
 		out    Run
@@ -348,16 +349,19 @@ func (s *Service) Stop(ctx context.Context, p tenancy.Principal, id uuid.UUID) (
 		if err != nil {
 			return err
 		}
-		if active.Status == store.RunStatusQueued {
+		if active.Status == store.RunStatusQueued || active.Status == store.RunStatusWaitingForApproval {
 			code, msg := "cancelled", "Execução interrompida pelo usuário."
 			changed, err := q.FinishRun(ctx, store.FinishRunParams{
-				ID: active.ID, Expected: store.RunStatusQueued, Status: store.RunStatusCancelled,
+				ID: active.ID, Expected: active.Status, Status: store.RunStatusCancelled,
 				ErrorCode: &code, ErrorMessage: &msg,
 			})
 			if err != nil {
 				return err
 			}
 			queued = changed > 0
+			if _, err := q.CancelRunApprovals(ctx, active.ID); err != nil {
+				return err
+			}
 		}
 		if err := runs.Audit(ctx, q, p.OrganizationID, &p.UserID, "run.stop_requested", active.ID,
 			map[string]any{"status": string(active.Status)}); err != nil {

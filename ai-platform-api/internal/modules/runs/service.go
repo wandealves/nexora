@@ -152,39 +152,7 @@ func (s *Service) dispatch(ctx context.Context, d dispatchRow) error {
 	p := tenancy.Principal{OrganizationID: d.Org, UserID: d.Owner}
 	switch d.Action {
 	case "publish":
-		var ref RunRef
-		err := db.WithTenant(ctx, s.pool, p, func(tx pgx.Tx) error {
-			q := store.New(tx)
-			run, err := q.GetRun(ctx, d.ID)
-			if err != nil {
-				return err
-			}
-			snapshot, err := q.AgentVersionSnapshot(ctx, run.AgentVersionID)
-			if err != nil {
-				return err
-			}
-			scopes, err := ToolScopes(snapshot)
-			if err != nil {
-				return err
-			}
-			ref = RunRef{
-				OrganizationID: d.Org, UserID: d.Owner, RunID: d.ID, ConversationID: d.Conversation,
-				TaskID: d.Task, AgentVersionID: run.AgentVersionID, IdempotencyKey: run.IdempotencyKey,
-				Limits: run.Limits, Deadline: run.Deadline, CorrelationID: run.CorrelationID, Scopes: scopes,
-			}
-			if d.Conversation != nil {
-				msg, err := q.RunInputMessage(ctx, &d.ID)
-				if err != nil {
-					return err
-				}
-				ref.InputMessageID = &msg
-			}
-			return q.MarkRunPublished(ctx, d.ID)
-		})
-		if err != nil {
-			return err
-		}
-		return s.Publish(ctx, ref)
+		return s.PublishRun(ctx, p, d.ID)
 	case "timeout":
 		return s.finish(ctx, p, d, store.RunStatusTimedOut, "timed_out", "O tempo limite da execução terminou.")
 	case "resume_limit":
@@ -196,6 +164,45 @@ func (s *Service) dispatch(ctx context.Context, d dispatchRow) error {
 	default:
 		return fmt.Errorf("ação desconhecida %q", d.Action)
 	}
+}
+
+// PublishRun (re)publica o run.start de um Run na fila, com um context
+// token novo. Usado pelo dispatcher e ao retomar um Run depois de uma
+// aprovação.
+func (s *Service) PublishRun(ctx context.Context, p tenancy.Principal, id uuid.UUID) error {
+	var ref RunRef
+	err := db.WithTenant(ctx, s.pool, p, func(tx pgx.Tx) error {
+		q := store.New(tx)
+		run, err := q.GetRun(ctx, id)
+		if err != nil {
+			return err
+		}
+		snapshot, err := q.AgentVersionSnapshot(ctx, run.AgentVersionID)
+		if err != nil {
+			return err
+		}
+		scopes, err := ToolScopes(snapshot)
+		if err != nil {
+			return err
+		}
+		ref = RunRef{
+			OrganizationID: p.OrganizationID, UserID: p.UserID, RunID: id, ConversationID: run.ConversationID,
+			TaskID: run.TaskID, AgentVersionID: run.AgentVersionID, IdempotencyKey: run.IdempotencyKey,
+			Limits: run.Limits, Deadline: run.Deadline, CorrelationID: run.CorrelationID, Scopes: scopes,
+		}
+		if run.ConversationID != nil {
+			msg, err := q.RunInputMessage(ctx, &id)
+			if err != nil {
+				return err
+			}
+			ref.InputMessageID = &msg
+		}
+		return q.MarkRunPublished(ctx, id)
+	})
+	if err != nil {
+		return err
+	}
+	return s.Publish(ctx, ref)
 }
 
 // finish encerra o Run (se ainda estiver no status lido), avisa o engine

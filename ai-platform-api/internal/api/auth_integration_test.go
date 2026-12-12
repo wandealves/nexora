@@ -20,7 +20,9 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/wandealves/nexora/ai-platform-api/internal/api"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/agentfiles"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/agents"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/approvals"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/billing"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/conversations"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/identity"
@@ -47,6 +49,8 @@ type authEnv struct {
 	runs     *runs.Service     // dispatcher, chamado direto nos testes
 	ctxPub   ed25519.PublicKey // valida o context token
 	emb      *fakeEmbedder     // embeddings determinísticos (podem cair)
+	files    *fakeFiles        // sandbox-runner em memória
+	approvals *approvals.Service
 }
 
 // newAuthEnv sobe a API completa sobre um banco temporário migrado. Com
@@ -115,6 +119,8 @@ func newEnv(t *testing.T, withRedis bool, allowedHosts []string) authEnv {
 	pub := &fakePublisher{}
 	runSvc := runs.NewService(pool, convRedis, pub, signer, discardLogger())
 	emb := &fakeEmbedder{}
+	files := newFakeFiles()
+	approvalSvc := approvals.NewService(pool, runSvc, discardLogger())
 
 	h, err := api.NewServer(api.Deps{
 		Log:           discardLogger(),
@@ -128,13 +134,15 @@ func newEnv(t *testing.T, withRedis bool, allowedHosts []string) authEnv {
 		Tasks:         tasks.NewHandlers(tasks.NewService(pool, convRedis, runSvc, discardLogger())),
 		Memories:      memories.NewHandlers(memories.NewService(pool, emb, discardLogger())),
 		Billing:       billing.NewHandlers(billing.NewService(pool)),
+		AgentFiles:    agentfiles.NewHandlers(pool, files, discardLogger()),
+		Approvals:     approvals.NewHandlers(approvalSvc),
 	}).Handler()
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	return authEnv{srv: srv, adminURL: adminURL, tokens: tokens, rdb: rdb, pub: pub, runs: runSvc, ctxPub: ctxPub, emb: emb}
+	return authEnv{srv: srv, adminURL: adminURL, tokens: tokens, rdb: rdb, pub: pub, runs: runSvc, ctxPub: ctxPub, emb: emb, files: files, approvals: approvalSvc}
 }
 
 type result struct {

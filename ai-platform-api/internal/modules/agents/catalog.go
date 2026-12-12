@@ -27,8 +27,12 @@ type ToolSpec struct {
 	validate func(map[string]any) (map[string]any, []httpx.FieldError)
 }
 
-// Riscos permitidos no MVP (sem Approval Center).
-var allowedRisks = map[gen.ToolRisk]bool{gen.ToolRiskRead: true, gen.ToolRiskDraft: true}
+// Riscos aceitos no catálogo. Desde o Approval Center (fatia 6), todos: o
+// engine pede aprovação conforme a autonomia do agente.
+var allowedRisks = map[gen.ToolRisk]bool{
+	gen.ToolRiskRead: true, gen.ToolRiskDraft: true, gen.ToolRiskWrite: true,
+	gen.ToolRiskDestructive: true, gen.ToolRiskExternalIrreversible: true,
+}
 
 var catalog = map[string]ToolSpec{
 	"current_time": {
@@ -60,6 +64,56 @@ var catalog = map[string]ToolSpec{
 		InputSchema: object(map[string]any{
 			"content": map[string]any{"type": "string", "maxLength": 2000},
 		}, "content"),
+	},
+	"fs_list": {
+		Name: "fs_list", Version: "1", Risk: gen.ToolRiskRead, Idempotent: true,
+		Description: "Lista arquivos e pastas do workspace do agente (/workspace).",
+		InputSchema: object(map[string]any{
+			"path":      map[string]any{"type": "string", "maxLength": 1024, "description": "Pasta; vazio = raiz"},
+			"pattern":   map[string]any{"type": "string", "maxLength": 200, "description": "Filtro, ex.: *.md"},
+			"recursive": map[string]any{"type": "boolean"},
+		}),
+	},
+	"fs_read": {
+		Name: "fs_read", Version: "1", Risk: gen.ToolRiskRead, Idempotent: true,
+		Description: "Lê um arquivo de texto do workspace do agente.",
+		InputSchema: object(map[string]any{
+			"path":      map[string]any{"type": "string", "minLength": 1, "maxLength": 1024},
+			"max_chars": map[string]any{"type": "integer", "minimum": 1, "maximum": 100000},
+		}, "path"),
+	},
+	"fs_write": {
+		Name: "fs_write", Version: "1", Risk: gen.ToolRiskWrite, Idempotent: true,
+		Description: "Cria ou substitui um arquivo de texto no workspace (a versão anterior é guardada).",
+		InputSchema: object(map[string]any{
+			"path":    map[string]any{"type": "string", "minLength": 1, "maxLength": 1024},
+			"content": map[string]any{"type": "string", "maxLength": 200000},
+		}, "path", "content"),
+	},
+	"fs_edit": {
+		Name: "fs_edit", Version: "1", Risk: gen.ToolRiskWrite, Idempotent: false,
+		Description: "Substitui um trecho exato (que aparece uma única vez) de um arquivo do workspace.",
+		InputSchema: object(map[string]any{
+			"path":     map[string]any{"type": "string", "minLength": 1, "maxLength": 1024},
+			"old_text": map[string]any{"type": "string", "minLength": 1, "maxLength": 50000},
+			"new_text": map[string]any{"type": "string", "maxLength": 50000},
+		}, "path", "old_text", "new_text"),
+	},
+	"fs_delete": {
+		Name: "fs_delete", Version: "1", Risk: gen.ToolRiskDestructive, Idempotent: false,
+		Description: "Move um arquivo ou pasta do workspace para a lixeira.",
+		InputSchema: object(map[string]any{
+			"path": map[string]any{"type": "string", "minLength": 1, "maxLength": 1024},
+		}, "path"),
+	},
+	"shell_exec": {
+		Name: "shell_exec", Version: "1", Risk: gen.ToolRiskWrite, Idempotent: false,
+		Description: "Roda um comando bash num sandbox isolado, na pasta do workspace (sem rede, salvo se configurado).",
+		InputSchema: object(map[string]any{
+			"command":         map[string]any{"type": "string", "minLength": 1, "maxLength": 4000},
+			"timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": 600},
+		}, "command"),
+		validate: validateShellExec,
 	},
 	"kb_search": {
 		Name: "kb_search", Version: "1", Risk: gen.ToolRiskRead, Idempotent: true,
@@ -157,6 +211,43 @@ func ValidateTools(in []gen.AgentTool) ([]EnabledTool, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// validateShellExec: opções do sandbox. Todas opcionais; o padrão é sem
+// rede, 60 s e 512 MB.
+func validateShellExec(cfg map[string]any) (map[string]any, []httpx.FieldError) {
+	out := map[string]any{}
+	var errs []httpx.FieldError
+	intIn := func(key string, lo, hi int) {
+		v, ok := cfg[key]
+		if !ok {
+			return
+		}
+		f, ok := v.(float64)
+		if !ok || f != float64(int(f)) || int(f) < lo || int(f) > hi {
+			errs = append(errs, httpx.FieldError{Field: key, Message: fmt.Sprintf("use um inteiro entre %d e %d", lo, hi)})
+			return
+		}
+		out[key] = int(f)
+	}
+	for k := range cfg {
+		switch k {
+		case "network", "timeout_seconds", "memory_mb":
+		default:
+			errs = append(errs, httpx.FieldError{Field: k, Message: "campo desconhecido"})
+		}
+	}
+	if v, ok := cfg["network"]; ok {
+		b, ok := v.(bool)
+		if !ok {
+			errs = append(errs, httpx.FieldError{Field: "network", Message: "use true ou false"})
+		} else if b {
+			out["network"] = true
+		}
+	}
+	intIn("timeout_seconds", 1, 600)
+	intIn("memory_mb", 128, 4096)
+	return out, errs
 }
 
 const maxAllowedDomains = 50

@@ -26,12 +26,17 @@ func TestValidateTools(t *testing.T) {
 	}
 
 	bad := map[string][]gen.AgentTool{
-		"desconhecida":       {{Name: "shell_exec"}},
-		"repetida":           {{Name: "current_time"}, {Name: "current_time"}},
-		"config sobrando":    {{Name: "current_time", Config: cfg(map[string]any{"x": 1})}},
-		"http_get sem lista": {{Name: "http_get"}},
-		"http_get vazio":     {{Name: "http_get", Config: cfg(map[string]any{"allowed_domains": []any{}})}},
-		"campo extra":        {{Name: "http_get", Config: cfg(map[string]any{"allowed_domains": []any{"a.com"}, "x": 1})}},
+		"desconhecida":        {{Name: "rm_rf"}},
+		"repetida":            {{Name: "current_time"}, {Name: "current_time"}},
+		"config sobrando":     {{Name: "current_time", Config: cfg(map[string]any{"x": 1})}},
+		"http_get sem lista":  {{Name: "http_get"}},
+		"http_get vazio":      {{Name: "http_get", Config: cfg(map[string]any{"allowed_domains": []any{}})}},
+		"campo extra":         {{Name: "http_get", Config: cfg(map[string]any{"allowed_domains": []any{"a.com"}, "x": 1})}},
+		"shell rede texto":    {{Name: "shell_exec", Config: cfg(map[string]any{"network": "sim"})}},
+		"shell tempo alto":    {{Name: "shell_exec", Config: cfg(map[string]any{"timeout_seconds": float64(601)})}},
+		"shell memória baixa": {{Name: "shell_exec", Config: cfg(map[string]any{"memory_mb": float64(64)})}},
+		"shell campo extra":   {{Name: "shell_exec", Config: cfg(map[string]any{"privileged": true})}},
+		"fs_read com config":  {{Name: "fs_read", Config: cfg(map[string]any{"x": 1})}},
 	}
 	for _, d := range []string{"10.0.0.1", "localhost", "api.localhost", "https://a.com", "a.com:8080", "a.com/x", "com", "*.*.a.com", "x.internal", "[::1]", "-a.com", "á.com"} {
 		bad["domínio "+d] = []gen.AgentTool{{Name: "http_get", Config: cfg(map[string]any{"allowed_domains": []any{d}})}}
@@ -44,11 +49,33 @@ func TestValidateTools(t *testing.T) {
 	}
 }
 
-func TestRiskAboveDraftIsRefused(t *testing.T) {
-	catalog["teste_write"] = ToolSpec{Name: "teste_write", Version: "1", Risk: gen.ToolRiskWrite}
-	defer delete(catalog, "teste_write")
-	if _, err := ValidateTools([]gen.AgentTool{{Name: "teste_write"}}); !errors.Is(err, ErrToolRiskNotAllowed) {
-		t.Fatalf("erro = %v", err)
+func TestWorkspaceToolsAndShellConfig(t *testing.T) {
+	got, err := ValidateTools([]gen.AgentTool{
+		{Name: "fs_list"}, {Name: "fs_read"}, {Name: "fs_write"}, {Name: "fs_edit"}, {Name: "fs_delete"},
+		{Name: "shell_exec", Config: cfg(map[string]any{"network": true, "timeout_seconds": float64(120), "memory_mb": float64(1024)})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	risks := map[string]gen.ToolRisk{}
+	var shell map[string]any
+	for _, tl := range got {
+		risks[tl.Name] = catalog[tl.Name].Risk
+		if tl.Name == "shell_exec" {
+			shell = tl.Config
+		}
+	}
+	if risks["fs_read"] != gen.ToolRiskRead || risks["fs_write"] != gen.ToolRiskWrite ||
+		risks["fs_delete"] != gen.ToolRiskDestructive || risks["shell_exec"] != gen.ToolRiskWrite {
+		t.Fatalf("riscos: %v", risks)
+	}
+	if shell["network"] != true || shell["timeout_seconds"] != 120 || shell["memory_mb"] != 1024 {
+		t.Fatalf("config do shell: %v", shell)
+	}
+	// network false não é gravado: o padrão já é sem rede.
+	got, err = ValidateTools([]gen.AgentTool{{Name: "shell_exec", Config: cfg(map[string]any{"network": false})}})
+	if err != nil || len(got[0].Config) != 0 {
+		t.Fatalf("network false: %v %v", got, err)
 	}
 }
 
