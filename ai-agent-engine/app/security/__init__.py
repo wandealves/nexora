@@ -1,1 +1,1 @@
-"""Policy Engine, redaction e credenciais (spec, seção 14)."""
+"""Segurança do engine: context token, credenciais e egress (spec, seção 14)."""

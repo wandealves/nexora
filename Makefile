@@ -6,6 +6,8 @@ UV        := uv
 PNPM      := pnpm
 TEST_REDIS_ADDR ?= localhost:$(or $(REDIS_PORT),6379)
 TEST_DATABASE_URL ?= postgres://nexora:$(shell grep -E '^POSTGRES_PASSWORD=' .env 2>/dev/null | cut -d= -f2-)@localhost:$(or $(POSTGRES_PORT),5432)/nexora?sslmode=disable
+envvar = $(shell grep -E '^$(1)=' .env 2>/dev/null | cut -d= -f2-)
+TEST_RABBITMQ_URL ?= amqp://nexora:$(call envvar,RABBITMQ_PASSWORD)@localhost:$(or $(call envvar,RABBITMQ_PORT),5672)/
 
 .PHONY: help env up down logs ps migrate gen gen-check lint test test-api test-engine test-web
 
@@ -55,8 +57,9 @@ test: test-api test-engine test-web ## Testes de todos os projetos
 test-api: ## Testes Go (integração usa o Postgres do compose)
 	cd ai-platform-api && TEST_DATABASE_URL='$(TEST_DATABASE_URL)' TEST_REDIS_ADDR='$(TEST_REDIS_ADDR)' go test ./...
 
-test-engine: ## Testes do engine
-	cd ai-agent-engine && $(UV) run pytest
+test-engine: ## Testes do engine (integração usa Postgres, Redis e RabbitMQ do compose)
+	cd ai-agent-engine && TEST_DATABASE_URL='$(TEST_DATABASE_URL)' TEST_REDIS_URL='redis://$(TEST_REDIS_ADDR)/0' \
+	  TEST_RABBITMQ_URL='$(TEST_RABBITMQ_URL)' $(UV) run pytest
 
 test-web: ## Testes do frontend
 	cd ai-platform-web && $(PNPM) test

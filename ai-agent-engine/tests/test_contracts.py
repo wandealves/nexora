@@ -37,7 +37,7 @@ def test_execution_context_is_immutable() -> None:
             organization_id=uuid4(),
             owner_user_id=uuid4(),
             scopes=frozenset(),
-            token_id="jti",  # noqa: S106
+            token_id="jti",
         ),
         limits=Limits(),
         deadline=datetime.now(UTC),

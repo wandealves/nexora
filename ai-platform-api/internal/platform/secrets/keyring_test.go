@@ -2,6 +2,7 @@ package secrets
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"testing"
 
@@ -66,5 +67,31 @@ func TestNewKeyringValidation(t *testing.T) {
 	}
 	if _, err := NewKeyring("k2", map[string][]byte{"k1": key(1)}); err == nil {
 		t.Error("chave atual ausente deveria falhar")
+	}
+}
+
+// Mesmo vetor de ai-agent-engine/tests/test_security.py: o engine decifra o
+// que o Go cifra, com o mesmo AAD e o mesmo layout (nonce de 12 bytes e tag
+// no fim do texto cifrado).
+func TestOpenEngineVector(t *testing.T) {
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i)
+	}
+	nonce := make([]byte, 12)
+	for i := range nonce {
+		nonce[i] = byte(i)
+	}
+	ct, _ := hex.DecodeString("3469fb6da091ad69a025f2a6c58c0b19e662af782a7140e8ba14f78591bbf33abc")
+	org := uuid.MustParse("01000000-0000-7000-8000-000000000001")
+	cred := uuid.MustParse("01000000-0000-7000-8000-000000000002")
+
+	k, err := NewKeyring("c1", map[string][]byte{"c1": key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := k.Open(Sealed{KeyID: "c1", Nonce: nonce, Ciphertext: ct}, AAD(org, cred))
+	if err != nil || string(plain) != "sk-vetor-de-teste" {
+		t.Fatalf("Open = %q, %v", plain, err)
 	}
 }
