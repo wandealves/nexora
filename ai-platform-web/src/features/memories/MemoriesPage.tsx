@@ -111,7 +111,7 @@ export function MemoriesPage() {
           }}
         />
       )}
-      <form onSubmit={(e) => void search(e)} className="row">
+      <form onSubmit={(e) => void search(e)} className="searchbar">
         <label className="field">
           <span className="sr-only">Buscar</span>
           <input
