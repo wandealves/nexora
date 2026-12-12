@@ -111,7 +111,7 @@ def test_definitions_match_go_catalog() -> None:
         # As propriedades do schema também batem.
         block = source[source.index(f'"{name}": {{') :]
         block = block[: block.index("\n\t},")]
-        props = set(re.findall(r'"(\w+)": map\[string\]any\{"type"', block))
+        props = set(re.findall(r'"(\w+)":\s+map\[string\]any\{"type"', block))
         assert props == set(d.input_schema["properties"]), name
 
 
@@ -280,10 +280,11 @@ async def no_cancel() -> None:
     return None
 
 
-async def test_available_requires_snapshot_scope_risk_and_no_killswitch(redis: Redis) -> None:
+async def test_available_requires_snapshot_scope_and_no_killswitch(redis: Redis) -> None:
     tools = {
         "eco": fake_tool("eco", echo),
         "sem_escopo": fake_tool("sem_escopo", echo),
+        # Risco alto também é oferecido: quem pede aprovação é o worker.
         "perigosa": fake_tool("perigosa", echo, risk=RiskLevel.WRITE),
         "desligada": fake_tool("desligada", echo),
         "fora_do_agente": fake_tool("fora_do_agente", echo),
@@ -294,7 +295,7 @@ async def test_available_requires_snapshot_scope_risk_and_no_killswitch(redis: R
     await redis.set(killswitch_key("desligada"), "1", ex=30)
     try:
         names = [d.name for d in await rt.available(a, s, supports_tools=True)]
-        assert names == ["eco"]
+        assert names == ["eco", "perigosa"]
         assert await rt.available(a, s, supports_tools=False) == []
     finally:
         await redis.delete(killswitch_key("desligada"))

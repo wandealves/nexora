@@ -89,6 +89,29 @@ class ToolExecution:
 
 
 @dataclass(frozen=True, slots=True)
+class ApprovalRow:
+    id: UUID
+    status: str
+    payload_hash: str
+    reason: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ApprovalRequest:
+    run_id: UUID
+    agent_id: UUID
+    conversation_id: UUID | None
+    task_id: UUID | None
+    tool_call_id: str
+    tool_name: str
+    tool_version: str
+    risk: str
+    arguments_preview: dict[str, Any]
+    payload_hash: str
+    ttl_seconds: int
+
+
+@dataclass(frozen=True, slots=True)
 class MessageRow:
     id: UUID
     conversation_id: UUID
@@ -211,6 +234,78 @@ class Store:
                 (status.value, error_code, error_message, run_id, worker),
             )
             return await cur.fetchone() is not None
+
+    # ---------------------------------------------------------- aprovações
+
+    async def get_approval(
+        self, sec: SecurityContext, run_id: UUID, tool_call_id: str
+    ) -> ApprovalRow | None:
+        async with self.tenant(sec) as conn:
+            cur = await conn.execute(
+                "SELECT id, status, payload_hash, reason FROM approvals"
+                " WHERE run_id = %s AND tool_call_id = %s",
+                (run_id, tool_call_id),
+            )
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        return ApprovalRow(
+            id=row["id"],
+            status=str(row["status"]),
+            payload_hash=row["payload_hash"],
+            reason=row["reason"],
+        )
+
+    async def pause_for_approval(
+        self, sec: SecurityContext, worker: str, req: ApprovalRequest
+    ) -> UUID | None:
+        """Cria o pedido (se ainda não existe) e põe o Run em waiting_for_approval.
+
+        Tudo numa transação, por CAS no lease: devolve None se o worker já
+        não é dono do Run (cancelado, prazo, lease perdido) e nada é gravado.
+        """
+        async with self.tenant(sec) as conn:
+            cur = await conn.execute(
+                "UPDATE task_executions SET status = 'waiting_for_approval',"
+                " waiting_since = now(), lease_owner = NULL, lease_until = NULL"
+                " WHERE id = %s AND status = 'running' AND lease_owner = %s RETURNING id",
+                (req.run_id, worker),
+            )
+            if await cur.fetchone() is None:
+                return None  # nada foi gravado
+            await conn.execute(
+                """
+                INSERT INTO approvals (organization_id, owner_user_id, run_id, agent_id,
+                  conversation_id, task_id, tool_call_id, tool_name, tool_version, risk,
+                  arguments_preview, payload_hash, expires_at)
+                VALUES (%(org)s, %(owner)s, %(run)s, %(agent)s, %(conv)s, %(task)s, %(call)s,
+                  %(tool)s, %(version)s, %(risk)s, %(args)s, %(hash)s,
+                  now() + make_interval(secs => %(ttl)s))
+                ON CONFLICT (run_id, tool_call_id) DO NOTHING
+                """,
+                {
+                    "org": sec.organization_id,
+                    "owner": sec.owner_user_id,
+                    "run": req.run_id,
+                    "agent": req.agent_id,
+                    "conv": req.conversation_id,
+                    "task": req.task_id,
+                    "call": req.tool_call_id,
+                    "tool": req.tool_name,
+                    "version": req.tool_version,
+                    "risk": req.risk,
+                    "args": Jsonb(req.arguments_preview),
+                    "hash": req.payload_hash,
+                    "ttl": req.ttl_seconds,
+                },
+            )
+            cur = await conn.execute(
+                "SELECT id FROM approvals WHERE run_id = %s AND tool_call_id = %s",
+                (req.run_id, req.tool_call_id),
+            )
+            row = await cur.fetchone()
+            assert row is not None
+            return UUID(str(row["id"]))
 
     async def run_status(self, sec: SecurityContext, run_id: UUID) -> RunStatus | None:
         async with self.tenant(sec) as conn:

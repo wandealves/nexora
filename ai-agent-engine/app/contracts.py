@@ -145,9 +145,6 @@ class RiskLevel(StrEnum):
     EXTERNAL_IRREVERSIBLE = "external_irreversible"
 
 
-MVP_ALLOWED_RISKS = frozenset({RiskLevel.READ, RiskLevel.DRAFT})
-
-
 class ToolDefinition(BaseModel):
     name: str = Field(pattern=r"^[a-z][a-z0-9_]{1,63}$")
     version: str
@@ -320,6 +317,12 @@ class ToolErrorLimit(EngineError):
     """Três erros de ferramenta seguidos encerram o Run (spec, seção 7)."""
 
     code = "tool_error_limit"
+
+
+class ApprovalExpired(EngineError):
+    """O pedido de aprovação venceu sem decisão."""
+
+    code = "approval_expired"
 
 
 class UnsafeResume(EngineError):

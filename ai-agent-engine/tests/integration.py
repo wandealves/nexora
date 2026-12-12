@@ -87,6 +87,7 @@ def snapshot(
     limits: dict[str, Any] | None = None,
     context_window: int = 8000,
     tools: list[dict[str, Any]] | None = None,
+    autonomy: str = "assistant",
 ) -> dict[str, Any]:
     return {
         "schema_version": 1,
@@ -99,7 +100,7 @@ def snapshot(
         "personality": "",
         "instructions": "Responda com educação.",
         "objectives": [],
-        "autonomy_level": "assistant",
+        "autonomy_level": autonomy,
         "model": {
             "id": str(model_id),
             "provider_id": str(provider_id),
@@ -125,6 +126,16 @@ def snapshot(
     }
 
 
+# Riscos das ferramentas que não são de leitura (iguais ao catálogo).
+RISKS = {
+    "memory_save": "draft",
+    "fs_write": "write",
+    "fs_edit": "write",
+    "shell_exec": "write",
+    "fs_delete": "destructive",
+}
+
+
 def seed(
     db_url: str,
     *,
@@ -140,6 +151,7 @@ def seed(
     message: str = "Olá",
     tools: list[str | tuple[str, dict[str, Any]]] | None = None,
     task: bool = False,
+    autonomy: str = "assistant",
 ) -> Seed:
     """Cria organização, usuário, provedor, modelo, agente publicado, conversa,
     mensagem e um Run 'queued', como o Go faria."""
@@ -215,11 +227,12 @@ def seed(
             fallback=fallback,
             limits=limits,
             context_window=context_window,
+            autonomy=autonomy,
             tools=[
                 {
                     "name": t if isinstance(t, str) else t[0],
                     "version": "1",
-                    "risk": "draft" if t == "memory_save" else "read",
+                    "risk": RISKS.get(t if isinstance(t, str) else t[0], "read"),
                     "config": {} if isinstance(t, str) else t[1],
                 }
                 for t in tools or []

@@ -25,6 +25,7 @@ import httpx
 from redis.asyncio import Redis
 
 from app.contracts import (
+    ApprovalExpired,
     BudgetExceeded,
     Cancelled,
     ChatMessage,
@@ -45,6 +46,7 @@ from app.contracts import (
     ToolCallRequest,
     ToolDefinition,
     ToolErrorLimit,
+    ToolResult,
     UnsafeResume,
     Usage,
 )
@@ -58,9 +60,10 @@ from app.runtime.events import EventPublisher
 from app.security.credentials import CredentialUnavailable, Keyring
 from app.security.egress import EgressPolicy
 from app.snapshot import AgentSnapshot, SnapshotModel
-from app.store import ModelRow, Store, ToolExecution
+from app.store import ApprovalRequest, ModelRow, Store, ToolExecution
 from app.tools.base import ToolContext
-from app.tools.runtime import ToolRuntime
+from app.tools.policy import payload_hash, preview_arguments, requires_approval
+from app.tools.runtime import ToolOutcome, ToolRuntime
 
 log = logging.getLogger(__name__)
 
@@ -70,7 +73,13 @@ CONTINUE_PROMPT = "Continue exatamente de onde parou, sem repetir o que já escr
 MTOK = Decimal(1_000_000)
 # Erros de ferramenta seguidos que encerram o Run (spec, seção 7).
 MAX_CONSECUTIVE_TOOL_ERRORS = 3
+# Validade de um pedido de aprovação (spec, 9.6).
+APPROVAL_TTL_SECONDS = 24 * 3600
 SEGMENT_SEPARATOR = "\n\n"
+
+
+class _Paused(Exception):
+    """O Run parou à espera de uma decisão; o worker solta o Run sem encerrá-lo."""
 
 
 class ModelUnavailable(EngineError):
@@ -232,6 +241,8 @@ class RunWorker:
         watchdog = _deadline_watchdog(acquired.deadline, main, expired)
         try:
             await self._run(run, acquired.resumed, progress, totals)
+        except _Paused:
+            log.info("run aguardando aprovação", extra={"run_id": str(cmd.run_id)})
         except asyncio.CancelledError:
             if lost.is_set():
                 log.warning("lease perdido; run abandonado", extra={"run_id": str(cmd.run_id)})
@@ -264,7 +275,6 @@ class RunWorker:
         agent = AgentSnapshot.parse(raw)
         run.agent_id = agent.agent_id
 
-        state: dict[str, Any] = {}
         if resumed:
             open_steps = await self._store.fail_open_steps(sec, cmd.run_id, "worker_lost")
             for step in open_steps:
@@ -274,7 +284,8 @@ class RunWorker:
                     raise UnsafeResume(
                         "A execução caiu durante uma ferramenta que não pode ser repetida."
                     )
-            state = await self._store.load_checkpoint(sec, cmd.run_id) or {}
+        # Também na volta de uma aprovação, quando o Run chega como queued.
+        state: dict[str, Any] = await self._store.load_checkpoint(sec, cmd.run_id) or {}
         progress.committed = str(state.get("output", ""))
 
         if not state.get("done"):
@@ -406,6 +417,7 @@ class RunWorker:
         if loop.tool_calls >= run.cmd.limits.max_tool_calls:
             raise LimitExceeded("limite de chamadas de ferramenta da execução atingido")
         name = call.name[:64]
+        refused = await self._approval(run, agent, call)
         step_id, seq = await self._store.start_step(
             run.sec, run.cmd.run_id, type="tool_call", tool_name=name
         )
@@ -423,7 +435,7 @@ class RunWorker:
             config=self._tools.config_for(call.name, agent),
         )
         try:
-            outcome = await self._tools.run(
+            outcome = refused or await self._tools.run(
                 call,
                 agent=agent,
                 ctx=ctx,
@@ -436,7 +448,10 @@ class RunWorker:
             raise
         result = outcome.result
         loop.tool_calls += 1
-        loop.tool_errors = 0 if result.ok else loop.tool_errors + 1
+        if result.ok:
+            loop.tool_errors = 0
+        elif result.error_code != "rejected":  # recusa do usuário não é falha da ferramenta
+            loop.tool_errors += 1
         loop.turns.append(
             ChatMessage(
                 role=Role.TOOL,
@@ -474,6 +489,91 @@ class RunWorker:
         await self._emit(run, "tool.completed", data)
         if loop.tool_errors >= MAX_CONSECUTIVE_TOOL_ERRORS:
             raise ToolErrorLimit("As ferramentas do agente falharam várias vezes seguidas.")
+
+    async def _approval(
+        self, run: _RunContext, agent: AgentSnapshot, call: ToolCallRequest
+    ) -> ToolOutcome | None:
+        """None: pode executar. Um resultado: a ferramenta foi recusada.
+
+        Sem decisão ainda, cria o pedido, pausa o Run e levanta _Paused.
+        """
+        tool = self._tools.get(call.name)
+        enabled = tool is not None and any(t.name == call.name for t in agent.tools)
+        if tool is None or not enabled:
+            return None  # run() devolve tool_not_found
+        definition = tool.definition
+        if not requires_approval(definition.risk, agent.autonomy_level):
+            return None
+        digest = payload_hash(
+            tool=definition.name,
+            version=definition.version,
+            arguments=call.arguments,
+            run_id=run.cmd.run_id,
+            tool_call_id=call.id,
+        )
+        row = await self._store.get_approval(run.sec, run.cmd.run_id, call.id)
+        if row is not None and row.status == "approved":
+            if row.payload_hash == digest:
+                return None
+            return self._refused(call, definition.version, "o pedido mudou depois da aprovação")
+        if row is not None and row.status in ("rejected", "cancelled"):
+            reason = (
+                f"o usuário recusou esta ação. Motivo: {row.reason}"
+                if row.reason
+                else ("o usuário recusou esta ação")
+            )
+            return self._refused(call, definition.version, reason)
+        if row is not None and row.status == "expired":
+            raise ApprovalExpired("O pedido de aprovação venceu sem decisão.")
+
+        preview = preview_arguments(call.arguments)
+        approval_id = await self._store.pause_for_approval(
+            run.sec,
+            self._worker_id,
+            ApprovalRequest(
+                run_id=run.cmd.run_id,
+                agent_id=agent.agent_id,
+                conversation_id=run.conversation_id,
+                task_id=run.task_id,
+                tool_call_id=call.id[:128],
+                tool_name=definition.name,
+                tool_version=definition.version,
+                risk=definition.risk.value,
+                arguments_preview=preview,
+                payload_hash=digest,
+                ttl_seconds=APPROVAL_TTL_SECONDS,
+            ),
+        )
+        if approval_id is not None:
+            await self._emit(
+                run,
+                "approval.requested",
+                {
+                    "approval_id": str(approval_id),
+                    "tool_call_id": call.id,
+                    "name": definition.name,
+                    "risk": definition.risk.value,
+                    "arguments": preview,
+                },
+            )
+            await self._emit(
+                run, "run.status_changed", {"status": RunStatus.WAITING_FOR_APPROVAL.value}
+            )
+        raise _Paused()
+
+    def _refused(self, call: ToolCallRequest, version: str, reason: str) -> ToolOutcome:
+        return ToolOutcome(
+            result=ToolResult(
+                tool_call_id=call.id,
+                ok=False,
+                content=f"Ferramenta não executada: {reason}.",
+                error_code="rejected",
+            ),
+            tool_version=version,
+            arguments=self._tools.redact(call),
+            summary="recusada pelo usuário",
+            duration_ms=0,
+        )
 
     async def _call(
         self,

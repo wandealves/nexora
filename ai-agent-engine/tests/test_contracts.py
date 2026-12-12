@@ -5,7 +5,6 @@ import pytest
 from pydantic import ValidationError
 
 from app.contracts import (
-    MVP_ALLOWED_RISKS,
     TERMINAL_RUN_STATUSES,
     ExecutionContext,
     Limits,
@@ -16,10 +15,6 @@ from app.contracts import (
     SecurityContext,
     ToolDefinition,
 )
-
-
-def test_mvp_only_allows_read_and_draft_tools() -> None:
-    assert frozenset({RiskLevel.READ, RiskLevel.DRAFT}) == MVP_ALLOWED_RISKS
 
 
 def test_terminal_statuses() -> None:

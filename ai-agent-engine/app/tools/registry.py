@@ -1,4 +1,4 @@
-"""Ferramentas internas do MVP (spec, 9.3).
+"""Ferramentas internas (spec, 9.3; workspace e sandbox desde a fatia 6).
 
 Nome, versão, risco e schema de entrada são os mesmos do catálogo do Go
 (ai-platform-api/internal/modules/agents/catalog.go); tests/test_tools.py
@@ -12,9 +12,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.contracts import RiskLevel, ToolDefinition, ToolValidationError
 from app.memory.embeddings import Embeddings, content_hash, vector_literal
+from app.sandbox.client import RunnerClient
 from app.store import Store
 from app.tools.base import Tool, ToolContext, ToolOutput, redact_arguments, redact_url
 from app.tools.http_get import ClientFactory, make_http_get
+from app.tools.workspace import make_workspace_tools
 
 WEEKDAYS = ["segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira",
             "sábado", "domingo"]  # fmt: skip
@@ -85,6 +87,114 @@ DEFINITIONS: dict[str, ToolDefinition] = {
             risk=RiskLevel.DRAFT,
             idempotent=False,
             timeout_seconds=45,
+        ),
+        ToolDefinition(
+            name="fs_list",
+            version="1",
+            description="Lista arquivos e pastas do workspace do agente (/workspace).",
+            input_schema=_object(
+                {
+                    "path": {
+                        "type": "string",
+                        "maxLength": 1024,
+                        "description": "Pasta; vazio = raiz",
+                    },
+                    "pattern": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "description": "Filtro, ex.: *.md",
+                    },
+                    "recursive": {"type": "boolean"},
+                }
+            ),
+            risk=RiskLevel.READ,
+            idempotent=True,
+            timeout_seconds=30,
+        ),
+        ToolDefinition(
+            name="fs_read",
+            version="1",
+            description="Lê um arquivo de texto do workspace do agente.",
+            input_schema=_object(
+                {
+                    "path": {"type": "string", "minLength": 1, "maxLength": 1024},
+                    "max_chars": {"type": "integer", "minimum": 1, "maximum": 100000},
+                },
+                "path",
+            ),
+            risk=RiskLevel.READ,
+            idempotent=True,
+            timeout_seconds=30,
+            max_output_chars=110_000,
+        ),
+        ToolDefinition(
+            name="fs_write",
+            version="1",
+            description=(
+                "Cria ou substitui um arquivo de texto no workspace (a versão anterior é guardada)."
+            ),
+            input_schema=_object(
+                {
+                    "path": {"type": "string", "minLength": 1, "maxLength": 1024},
+                    "content": {"type": "string", "maxLength": 200000},
+                },
+                "path",
+                "content",
+            ),
+            risk=RiskLevel.WRITE,
+            idempotent=True,
+            timeout_seconds=30,
+        ),
+        ToolDefinition(
+            name="fs_edit",
+            version="1",
+            description=(
+                "Substitui um trecho exato (que aparece uma única vez) de um arquivo do workspace."
+            ),
+            input_schema=_object(
+                {
+                    "path": {"type": "string", "minLength": 1, "maxLength": 1024},
+                    "old_text": {"type": "string", "minLength": 1, "maxLength": 50000},
+                    "new_text": {"type": "string", "maxLength": 50000},
+                },
+                "path",
+                "old_text",
+                "new_text",
+            ),
+            risk=RiskLevel.WRITE,
+            idempotent=False,
+            timeout_seconds=30,
+        ),
+        ToolDefinition(
+            name="fs_delete",
+            version="1",
+            description="Move um arquivo ou pasta do workspace para a lixeira.",
+            input_schema=_object(
+                {"path": {"type": "string", "minLength": 1, "maxLength": 1024}}, "path"
+            ),
+            risk=RiskLevel.DESTRUCTIVE,
+            idempotent=False,
+            timeout_seconds=30,
+        ),
+        ToolDefinition(
+            name="shell_exec",
+            version="1",
+            description=(
+                "Roda um comando bash num sandbox isolado, na pasta do workspace (sem rede, "
+                "salvo se configurado)."
+            ),
+            input_schema=_object(
+                {
+                    "command": {"type": "string", "minLength": 1, "maxLength": 4000},
+                    "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 600},
+                },
+                "command",
+            ),
+            risk=RiskLevel.WRITE,
+            idempotent=False,
+            # O runner limita o comando a 600 s; margem para criar e remover o contêiner.
+            timeout_seconds=660,
+            max_output_chars=30_000,
         ),
         ToolDefinition(
             name="kb_search",
@@ -176,12 +286,29 @@ def _redact_http_get(args: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _redact_content(args: dict[str, Any]) -> dict[str, Any]:
+    """fs_write/fs_edit: o conteúdo não vai para auditoria nem eventos, só o tamanho."""
+    out = redact_arguments(args)
+    for key in ("content", "old_text", "new_text"):
+        if isinstance(args.get(key), str):
+            out[key] = f"[{len(args[key])} caracteres]"
+    return out
+
+
+_REDACTORS = {
+    "http_get": _redact_http_get,
+    "fs_write": _redact_content,
+    "fs_edit": _redact_content,
+}
+
+
 def build_tools(
     *,
     store: Store,
     embeddings: Embeddings,
     http_client: ClientFactory,
     memory_min_score: float,
+    runner: RunnerClient,
 ) -> dict[str, Tool]:
     memory_search, memory_save = _memory_tools(store, embeddings, memory_min_score)
     executors = {
@@ -190,6 +317,7 @@ def build_tools(
         "memory_search": memory_search,
         "memory_save": memory_save,
         "kb_search": kb_search,
+        **make_workspace_tools(runner),
     }
     tools: dict[str, Tool] = {}
     for name, definition in DEFINITIONS.items():
@@ -198,6 +326,6 @@ def build_tools(
             run=executors[name],
             # memory_save deduplica por conteúdo no escopo: repetir não duplica.
             resume_safe=definition.idempotent or name == "memory_save",
-            redact=_redact_http_get if name == "http_get" else None,
+            redact=_REDACTORS.get(name),
         )
     return tools

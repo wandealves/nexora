@@ -35,6 +35,7 @@ from app.store import Store
 from app.tools.registry import build_tools
 from app.tools.runtime import ToolRuntime
 from tests.fake_embeddings import fake_vector
+from tests.fake_runner import FakeRunner
 from tests.integration import CREDENTIALS_KEY, Seed, execute, query, seed
 
 BASE_URL = "https://llm.exemplo.com/v1"
@@ -113,6 +114,7 @@ def worker(engine_pool: AsyncConnectionPool, redis: Redis, scripted: ToolScripte
         embeddings=embeddings(),
         http_client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(no_network)),
         memory_min_score=0.3,
+        runner=FakeRunner().client(),
     )
     return RunWorker(
         store=store,

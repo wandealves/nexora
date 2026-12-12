@@ -1,9 +1,10 @@
 """Autorização e execução de ferramentas (spec, 9.1 e 9.2).
 
 Uma ferramenta aparece para o modelo só se estiver habilitada na versão
-publicada, existir no registro, tiver risco permitido no MVP, o context
-token trouxer o escopo `tool:<nome>`, não houver kill switch e o modelo
-suportar ferramentas. Na hora de executar, tudo é conferido de novo: o
+publicada, existir no registro, o context token trouxer o escopo
+`tool:<nome>`, não houver kill switch e o modelo suportar ferramentas. Se
+ela exige aprovação (risco x autonomia, app/tools/policy.py), quem decide
+é o worker, antes de chamar run(). Na hora de executar, tudo é conferido de novo: o
 modelo pode pedir uma ferramenta que nunca foi oferecida.
 
 Erros da ferramenta viram um ToolResult com ok = False para o modelo; o Run
@@ -21,7 +22,6 @@ from jsonschema import Draft202012Validator
 from redis.asyncio import Redis
 
 from app.contracts import (
-    MVP_ALLOWED_RISKS,
     Cancelled,
     EngineError,
     PolicyDenied,
@@ -89,11 +89,7 @@ class ToolRuntime:
 
     def _statically_allowed(self, name: str, sec: SecurityContext) -> bool:
         tool = self._tools.get(name)
-        return (
-            tool is not None
-            and tool.definition.risk in MVP_ALLOWED_RISKS
-            and scope(name) in sec.scopes
-        )
+        return tool is not None and scope(name) in sec.scopes
 
     async def authorize(self, name: str, agent: AgentSnapshot, sec: SecurityContext) -> Tool:
         tool = self._tools.get(name)

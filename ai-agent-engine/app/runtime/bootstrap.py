@@ -9,6 +9,7 @@ from app.memory.embeddings import Embeddings
 from app.runtime.consumer import CommandConsumer
 from app.runtime.events import EventPublisher
 from app.runtime.worker import RunWorker
+from app.sandbox.client import RunnerClient
 from app.security.contexttoken import ContextTokenVerifier
 from app.security.credentials import Keyring
 from app.security.egress import EgressPolicy
@@ -24,9 +25,11 @@ class Runtime:
     pool: AsyncConnectionPool
     redis: Redis
     consumer: CommandConsumer
+    runner: RunnerClient
 
     async def close(self) -> None:
         await self.consumer.stop()
+        await self.runner.aclose()
         await self.pool.close()
         await self.redis.aclose()
 
@@ -47,11 +50,13 @@ async def start_runtime(settings: Settings) -> Runtime:
     await pool.open(wait=True, timeout=10)
     redis = Redis.from_url(str(settings.redis_url))
     store = Store(pool)
+    runner = RunnerClient(settings.runner_url, settings.runner_token)
     tools = build_tools(
         store=store,
         embeddings=Embeddings(settings.embeddings_url, settings.embeddings_model),
         http_client=default_client_factory(DEFINITIONS["http_get"].timeout_seconds),
         memory_min_score=settings.memory_min_score,
+        runner=runner,
     )
     worker = RunWorker(
         store=store,
@@ -76,4 +81,4 @@ async def start_runtime(settings: Settings) -> Runtime:
         max_concurrent=settings.max_concurrent_runs,
     )
     await consumer.start()
-    return Runtime(pool=pool, redis=redis, consumer=consumer)
+    return Runtime(pool=pool, redis=redis, consumer=consumer, runner=runner)

@@ -49,6 +49,10 @@ class Settings(BaseSettings):
     # Similaridade mínima (cosseno) para uma memória entrar no resultado.
     memory_min_score: float = Field(default=0.3, ge=0, le=1)
 
+    # sandbox-runner: arquivos e comandos dos agentes (fatia 6).
+    runner_url: str = "http://localhost:8100"
+    runner_token: str = ""
+
     # Stream de eventos por conversa (lido pelo SSE do Go).
     events_stream_maxlen: int = Field(default=1000, ge=10)
     events_stream_ttl_seconds: int = Field(default=3600, ge=60)
