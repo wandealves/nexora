@@ -4,7 +4,7 @@
 }
 
 .shell {
-  max-width: 40rem;
+  max-width: 56rem;
   margin: 4rem auto;
   padding: 0 1rem;
 }
@@ -37,7 +37,8 @@ form {
   gap: 0.25rem;
 }
 
-.field input {
+.field input,
+.field select {
   padding: 0.5rem;
   font: inherit;
 }
@@ -59,4 +60,80 @@ button.link {
   background: none;
   padding: 0;
   text-decoration: underline;
+}
+
+button.secondary {
+  background: none;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-radius: 4px;
+}
+
+button.danger {
+  color: #cf222e;
+  background: none;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+}
+
+button[aria-current='true'] {
+  font-weight: bold;
+}
+
+.stack {
+  display: grid;
+  gap: 1rem;
+}
+
+.card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.card-header h3 {
+  margin: 0;
+}
+
+.actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.muted {
+  opacity: 0.7;
+  overflow-wrap: anywhere;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 1rem;
+}
+
+.check {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.nested {
+  margin-top: 1rem;
+}
+
+.list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
 }
