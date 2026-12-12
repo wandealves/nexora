@@ -19,7 +19,9 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/wandealves/nexora/ai-platform-api/internal/api"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/agents"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/identity"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/organizations"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/providers"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/db"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/egress"
@@ -77,11 +79,13 @@ func newEnv(t *testing.T, withRedis bool, allowedHosts []string) authEnv {
 		t.Fatal(err)
 	}
 	h, err := api.NewServer(api.Deps{
-		Log:       discardLogger(),
-		DB:        pool,
-		Tokens:    tokens,
-		Identity:  identity.NewHandlers(svc, true, []string{allowedOrigin}),
-		Providers: providers.NewHandlers(providers.NewService(pool, keyring, policy, discardLogger())),
+		Log:           discardLogger(),
+		DB:            pool,
+		Tokens:        tokens,
+		Identity:      identity.NewHandlers(svc, true, []string{allowedOrigin}),
+		Providers:     providers.NewHandlers(providers.NewService(pool, keyring, policy, discardLogger())),
+		Agents:        agents.NewHandlers(agents.NewService(pool, discardLogger())),
+		Organizations: organizations.NewHandlers(pool),
 	}).Handler()
 	if err != nil {
 		t.Fatal(err)

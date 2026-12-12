@@ -349,6 +349,8 @@ paths:
       tags: [agents]
       operationId: updateAgent
       summary: Atualiza o rascunho (não afeta a versão publicada)
+      parameters:
+        - $ref: "#/components/parameters/DraftRevision"
       requestBody:
         required: true
         content:
@@ -363,11 +365,12 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         default: { $ref: "#/components/responses/Error" }
     delete:
       tags: [agents]
       operationId: deleteAgent
-      summary: Exclui agente
+      summary: Exclui agente nunca publicado (publicados devem ser arquivados)
       responses:
         "204": { description: Excluído }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -403,6 +406,24 @@ paths:
       responses:
         "200":
           description: Pausado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Agent" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/agents/{id}/archive:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [agents]
+      operationId: archiveAgent
+      summary: Arquiva o agente (não pode mais ser editado, publicado nem ativado)
+      responses:
+        "200":
+          description: Arquivado
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Agent" }
@@ -449,6 +470,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         default: { $ref: "#/components/responses/Error" }
 
   /api/v1/agents/{id}/versions:
@@ -492,6 +514,8 @@ paths:
       operationId: setAgentTools
       summary: Substitui as ferramentas habilitadas no rascunho
       description: Ferramentas com risco acima de `draft` são recusadas no MVP.
+      parameters:
+        - $ref: "#/components/parameters/DraftRevision"
       requestBody:
         required: true
         content:
@@ -507,6 +531,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         default: { $ref: "#/components/responses/Error" }
 
   # ----------------------------------------------------------- providers
@@ -1088,6 +1113,14 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    DraftRevision:
+      name: If-Match
+      in: header
+      required: false
+      description: |
+        Revisão do rascunho que o cliente editou (`draft_revision`). Se outra
+        gravação veio antes, responde 409 `stale_revision`.
+      schema: { type: string, maxLength: 32 }
     Limit:
       name: limit
       in: query
@@ -1330,7 +1363,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/AgentInput"
         - type: object
-          required: [id, status, autonomy_level, created_at, updated_at]
+          required: [id, status, autonomy_level, has_unpublished_changes, draft_revision, created_at, updated_at]
           properties:
             id: { type: string, format: uuid }
             status: { $ref: "#/components/schemas/AgentStatus" }
@@ -1339,6 +1372,9 @@ components:
               nullable: true
               description: Número da versão publicada em uso (null se nunca publicado)
             has_unpublished_changes: { type: boolean }
+            draft_revision:
+              type: integer
+              description: Revisão do rascunho; envie em `If-Match` ao gravar
             created_at: { type: string, format: date-time }
             updated_at: { type: string, format: date-time }
     AgentList:
@@ -1374,6 +1410,17 @@ components:
           type: array
           items: { $ref: "#/components/schemas/AgentVersion" }
         next_cursor: { type: string, nullable: true }
+    AgentTool:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, pattern: '^[a-z][a-z0-9_]{1,63}$' }
+        config:
+          type: object
+          additionalProperties: true
+          description: |
+            Configuração da ferramenta neste agente. `http_get` exige
+            `{ "allowed_domains": ["api.exemplo.com", "*.exemplo.org"] }`.
     AgentTools:
       type: object
       required: [tools]
@@ -1381,8 +1428,11 @@ components:
         tools:
           type: array
           maxItems: 50
-          uniqueItems: true
-          items: { type: string, pattern: '^[a-z][a-z0-9_]{1,63}$' }
+          items: { $ref: "#/components/schemas/AgentTool" }
+        draft_revision:
+          type: integer
+          readOnly: true
+          description: Revisão do rascunho depois da gravação
 
     # ------------------------------------------------------- providers
     ProviderType:

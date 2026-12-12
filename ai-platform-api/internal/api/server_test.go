@@ -61,7 +61,7 @@ func TestHealth(t *testing.T) {
 func TestProtectedRouteWithoutTokenReturns401(t *testing.T) {
 	srv := newServer(t)
 	for _, auth := range []string{"", "Bearer", "Bearer lixo", "Basic dXNlcjpwYXNz"} {
-		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/agents", nil)
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/conversations", nil)
 		if auth != "" {
 			req.Header.Set("Authorization", auth)
 		}
@@ -92,7 +92,7 @@ func TestUnimplementedRouteReturns501ForAuthenticatedUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/agents", nil)
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/conversations", nil)
 	req.Header.Set("Authorization", "Bearer "+raw)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -113,7 +113,7 @@ func TestInvalidPathParamReturns400Problem(t *testing.T) {
 	defer srv.Close()
 
 	raw, _ := tokens.Issue(somePrincipal())
-	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/agents/nao-e-uuid", nil)
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/conversations/nao-e-uuid", nil)
 	req.Header.Set("Authorization", "Bearer "+raw)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

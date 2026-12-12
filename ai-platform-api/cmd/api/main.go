@@ -15,7 +15,9 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/wandealves/nexora/ai-platform-api/internal/api"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/agents"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/identity"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/organizations"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/providers"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/config"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/db"
@@ -104,6 +106,8 @@ func run() error {
 		Tokens:         tokens,
 		Identity:       identity.NewHandlers(idSvc, cfg.CookieSecure, cfg.AllowedOrigins),
 		Providers:      providers.NewHandlers(provSvc),
+		Agents:         agents.NewHandlers(agents.NewService(pool, log)),
+		Organizations:  organizations.NewHandlers(pool),
 		TrustedProxies: cfg.TrustedProxies,
 	}).Handler()
 	if err != nil {

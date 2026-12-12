@@ -13,7 +13,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wandealves/nexora/ai-platform-api/internal/api/gen"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/agents"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/identity"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/organizations"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/providers"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/httpx"
 )
@@ -29,6 +31,8 @@ type Deps struct {
 	Tokens         TokenVerifier
 	Identity       *identity.Handlers
 	Providers      *providers.Handlers
+	Agents         *agents.Handlers
+	Organizations  *organizations.Handlers
 	TrustedProxies []netip.Prefix
 }
 
@@ -37,19 +41,26 @@ type Deps struct {
 type Server struct {
 	*identityHandlers
 	*providersHandlers
+	*agentsHandlers
+	*organizationsHandlers
 	deps Deps
 }
 
 // Apelidos dão nomes distintos aos campos embutidos (todos se chamam Handlers).
 type (
-	identityHandlers  = identity.Handlers
-	providersHandlers = providers.Handlers
+	identityHandlers      = identity.Handlers
+	providersHandlers     = providers.Handlers
+	agentsHandlers        = agents.Handlers
+	organizationsHandlers = organizations.Handlers
 )
 
 var _ gen.StrictServerInterface = (*Server)(nil)
 
 func NewServer(d Deps) *Server {
-	return &Server{identityHandlers: d.Identity, providersHandlers: d.Providers, deps: d}
+	return &Server{
+		identityHandlers: d.Identity, providersHandlers: d.Providers,
+		agentsHandlers: d.Agents, organizationsHandlers: d.Organizations, deps: d,
+	}
 }
 
 // Handler monta o http.Handler com rotas geradas e middlewares globais.

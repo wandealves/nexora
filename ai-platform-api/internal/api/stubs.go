@@ -13,19 +13,11 @@ import (
 	"github.com/wandealves/nexora/ai-platform-api/internal/api/gen"
 )
 
-func (*Server) ActivateAgent(context.Context, gen.ActivateAgentRequestObject) (gen.ActivateAgentResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
 func (*Server) ArchiveConversation(context.Context, gen.ArchiveConversationRequestObject) (gen.ArchiveConversationResponseObject, error) {
 	return nil, ErrNotImplemented
 }
 
 func (*Server) CancelTask(context.Context, gen.CancelTaskRequestObject) (gen.CancelTaskResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) CreateAgent(context.Context, gen.CreateAgentRequestObject) (gen.CreateAgentResponseObject, error) {
 	return nil, ErrNotImplemented
 }
 
@@ -45,27 +37,11 @@ func (*Server) CreateWorkspace(context.Context, gen.CreateWorkspaceRequestObject
 	return nil, ErrNotImplemented
 }
 
-func (*Server) DeleteAgent(context.Context, gen.DeleteAgentRequestObject) (gen.DeleteAgentResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
 func (*Server) DeleteMemory(context.Context, gen.DeleteMemoryRequestObject) (gen.DeleteMemoryResponseObject, error) {
 	return nil, ErrNotImplemented
 }
 
 func (*Server) DeleteWorkspace(context.Context, gen.DeleteWorkspaceRequestObject) (gen.DeleteWorkspaceResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) DuplicateAgent(context.Context, gen.DuplicateAgentRequestObject) (gen.DuplicateAgentResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) GetAgent(context.Context, gen.GetAgentRequestObject) (gen.GetAgentResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) GetAgentTools(context.Context, gen.GetAgentToolsRequestObject) (gen.GetAgentToolsResponseObject, error) {
 	return nil, ErrNotImplemented
 }
 
@@ -82,18 +58,6 @@ func (*Server) GetTask(context.Context, gen.GetTaskRequestObject) (gen.GetTaskRe
 }
 
 func (*Server) GetUsage(context.Context, gen.GetUsageRequestObject) (gen.GetUsageResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) GetWorkspace(context.Context, gen.GetWorkspaceRequestObject) (gen.GetWorkspaceResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) ListAgents(context.Context, gen.ListAgentsRequestObject) (gen.ListAgentsResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) ListAgentVersions(context.Context, gen.ListAgentVersionsRequestObject) (gen.ListAgentVersionsResponseObject, error) {
 	return nil, ErrNotImplemented
 }
 
@@ -117,27 +81,7 @@ func (*Server) ListTasks(context.Context, gen.ListTasksRequestObject) (gen.ListT
 	return nil, ErrNotImplemented
 }
 
-func (*Server) ListTools(context.Context, gen.ListToolsRequestObject) (gen.ListToolsResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) ListWorkspaces(context.Context, gen.ListWorkspacesRequestObject) (gen.ListWorkspacesResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) PauseAgent(context.Context, gen.PauseAgentRequestObject) (gen.PauseAgentResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) PublishAgent(context.Context, gen.PublishAgentRequestObject) (gen.PublishAgentResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
 func (*Server) SendMessage(context.Context, gen.SendMessageRequestObject) (gen.SendMessageResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) SetAgentTools(context.Context, gen.SetAgentToolsRequestObject) (gen.SetAgentToolsResponseObject, error) {
 	return nil, ErrNotImplemented
 }
 
@@ -146,10 +90,6 @@ func (*Server) StopConversation(context.Context, gen.StopConversationRequestObje
 }
 
 func (*Server) StreamConversationEvents(context.Context, gen.StreamConversationEventsRequestObject) (gen.StreamConversationEventsResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) UpdateAgent(context.Context, gen.UpdateAgentRequestObject) (gen.UpdateAgentResponseObject, error) {
 	return nil, ErrNotImplemented
 }
 

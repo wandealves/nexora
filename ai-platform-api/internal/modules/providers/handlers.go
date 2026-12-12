@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"strings"
 
 	"github.com/wandealves/nexora/ai-platform-api/internal/api/gen"
+	"github.com/wandealves/nexora/ai-platform-api/internal/api/problem"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/httpx"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/tenancy"
 )
@@ -102,8 +102,7 @@ func (h *Handlers) DeleteProvider(ctx context.Context, req gen.DeleteProviderReq
 	case errors.Is(err, ErrNotFound):
 		return gen.DeleteProvider404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFoundProblem("provider_not_found")}, nil
 	case errors.Is(err, ErrInUse):
-		return gen.DeleteProvider409ApplicationProblemPlusJSONResponse{ConflictApplicationProblemPlusJSONResponse: gen.ConflictApplicationProblemPlusJSONResponse(
-			problem(http.StatusConflict, "provider_in_use", "Há agentes usando modelos deste provedor."))}, nil
+		return gen.DeleteProvider409ApplicationProblemPlusJSONResponse{ConflictApplicationProblemPlusJSONResponse: problem.Conflict("provider_in_use", "Há agentes usando modelos deste provedor.")}, nil
 	default:
 		return nil, err
 	}
@@ -219,8 +218,7 @@ func (h *Handlers) DeleteModel(ctx context.Context, req gen.DeleteModelRequestOb
 	case errors.Is(err, ErrNotFound):
 		return gen.DeleteModel404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse: notFoundProblem("model_not_found")}, nil
 	case errors.Is(err, ErrInUse):
-		return gen.DeleteModel409ApplicationProblemPlusJSONResponse{ConflictApplicationProblemPlusJSONResponse: gen.ConflictApplicationProblemPlusJSONResponse(
-			problem(http.StatusConflict, "model_in_use", "Há agentes usando este modelo."))}, nil
+		return gen.DeleteModel409ApplicationProblemPlusJSONResponse{ConflictApplicationProblemPlusJSONResponse: problem.Conflict("model_in_use", "Há agentes ou versões publicadas usando este modelo.")}, nil
 	default:
 		return nil, err
 	}
@@ -271,40 +269,16 @@ func principalAndPage(ctx context.Context, limit *int, cursor *string) (tenancy.
 	if err != nil {
 		return p, httpx.Page{}, nil, err
 	}
-	page, err := httpx.ParsePage(limit, cursor)
-	switch {
-	case errors.Is(err, httpx.ErrInvalidLimit):
-		prob := problem(http.StatusBadRequest, "invalid_limit", "limit deve estar entre 1 e 100.")
-		return p, page, &prob, nil
-	case errors.Is(err, httpx.ErrInvalidCursor):
-		prob := problem(http.StatusBadRequest, "invalid_cursor", "")
-		return p, page, &prob, nil
-	}
-	return p, page, nil, err
-}
-
-func problem(status int, code, detail string) gen.Problem {
-	p := gen.Problem{Type: "about:blank", Title: http.StatusText(status), Status: status, Code: code}
-	if detail != "" {
-		p.Detail = &detail
-	}
-	return p
+	page, prob := problem.Page(limit, cursor)
+	return p, page, prob, nil
 }
 
 func notFoundProblem(code string) gen.NotFoundApplicationProblemPlusJSONResponse {
-	return gen.NotFoundApplicationProblemPlusJSONResponse(problem(http.StatusNotFound, code, ""))
+	return problem.NotFound(code)
 }
 
 func modelExistsProblem() gen.ConflictApplicationProblemPlusJSONResponse {
-	return gen.ConflictApplicationProblemPlusJSONResponse(problem(http.StatusConflict, "model_exists", "Este modelo já está cadastrado neste provedor."))
+	return problem.Conflict("model_exists", "Este modelo já está cadastrado neste provedor.")
 }
 
-func validationProblem(v *ValidationError) gen.Problem {
-	p := problem(http.StatusBadRequest, "validation_failed", "Verifique os campos informados.")
-	fields := make([]gen.FieldError, len(v.Fields))
-	for i, f := range v.Fields {
-		fields[i] = gen.FieldError{Field: f.Field, Message: f.Message}
-	}
-	p.Errors = &fields
-	return p
-}
+func validationProblem(v *ValidationError) gen.Problem { return problem.Validation(v.Fields) }

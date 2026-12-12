@@ -229,7 +229,7 @@ export interface paths {
         /** Atualiza o rascunho (não afeta a versão publicada) */
         put: operations["updateAgent"];
         post?: never;
-        /** Exclui agente */
+        /** Exclui agente nunca publicado (publicados devem ser arquivados) */
         delete: operations["deleteAgent"];
         options?: never;
         head?: never;
@@ -268,6 +268,25 @@ export interface paths {
         put?: never;
         /** Pausa o agente */
         post: operations["pauseAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Arquiva o agente (não pode mais ser editado, publicado nem ativado) */
+        post: operations["archiveAgent"];
         delete?: never;
         options?: never;
         head?: never;
@@ -885,7 +904,9 @@ export interface components {
             status: components["schemas"]["AgentStatus"];
             /** @description Número da versão publicada em uso (null se nunca publicado) */
             published_version?: number | null;
-            has_unpublished_changes?: boolean;
+            has_unpublished_changes: boolean;
+            /** @description Revisão do rascunho; envie em `If-Match` ao gravar */
+            draft_revision: number;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -916,8 +937,20 @@ export interface components {
             items: components["schemas"]["AgentVersion"][];
             next_cursor?: string | null;
         };
+        AgentTool: {
+            name: string;
+            /**
+             * @description Configuração da ferramenta neste agente. `http_get` exige
+             *     `{ "allowed_domains": ["api.exemplo.com", "*.exemplo.org"] }`.
+             */
+            config?: {
+                [key: string]: unknown;
+            };
+        };
         AgentTools: {
-            tools: string[];
+            tools: components["schemas"]["AgentTool"][];
+            /** @description Revisão do rascunho depois da gravação */
+            readonly draft_revision?: number;
         };
         /** @enum {string} */
         ProviderType: "openai_compatible" | "ollama";
@@ -1289,6 +1322,11 @@ export interface components {
         /** @description Refresh token (definido pela própria API; inacessível ao JavaScript) */
         RefreshCookie: string;
         Id: string;
+        /**
+         * @description Revisão do rascunho que o cliente editou (`draft_revision`). Se outra
+         *     gravação veio antes, responde 409 `stale_revision`.
+         */
+        DraftRevision: string;
         Limit: number;
         /** @description Valor opaco de `next_cursor` da página anterior */
         Cursor: string;
@@ -1723,7 +1761,13 @@ export interface operations {
     updateAgent: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description Revisão do rascunho que o cliente editou (`draft_revision`). Se outra
+                 *     gravação veio antes, responde 409 `stale_revision`.
+                 */
+                "If-Match"?: components["parameters"]["DraftRevision"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -1747,6 +1791,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             default: components["responses"]["Error"];
         };
     };
@@ -1826,6 +1871,32 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    archiveAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Arquivado */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Agent"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            default: components["responses"]["Error"];
+        };
+    };
     duplicateAgent: {
         parameters: {
             query?: never;
@@ -1878,6 +1949,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             default: components["responses"]["Error"];
         };
     };
@@ -1938,7 +2010,13 @@ export interface operations {
     setAgentTools: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description Revisão do rascunho que o cliente editou (`draft_revision`). Se outra
+                 *     gravação veio antes, responde 409 `stale_revision`.
+                 */
+                "If-Match"?: components["parameters"]["DraftRevision"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -1963,6 +2041,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             default: components["responses"]["Error"];
         };
     };

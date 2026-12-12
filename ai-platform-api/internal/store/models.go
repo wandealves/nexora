@@ -530,15 +530,18 @@ type AgentTool struct {
 }
 
 type AgentVersion struct {
-	ID             uuid.UUID
-	OrganizationID uuid.UUID
-	OwnerUserID    uuid.UUID
-	AgentID        uuid.UUID
-	Version        int32
-	Snapshot       []byte
-	Notes          string
-	PublishedAt    time.Time
-	CreatedAt      time.Time
+	ID              uuid.UUID
+	OrganizationID  uuid.UUID
+	OwnerUserID     uuid.UUID
+	AgentID         uuid.UUID
+	Version         int32
+	Snapshot        []byte
+	Notes           string
+	PublishedAt     time.Time
+	CreatedAt       time.Time
+	ModelID         uuid.UUID
+	FallbackModelID *uuid.UUID
+	DraftRevision   int32
 }
 
 type AiModel struct {
