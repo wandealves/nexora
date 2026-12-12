@@ -837,12 +837,33 @@ Revogar credenciais e cancelar rotinas fica com o Go e o vault.
     `credential_ref`, mantém o valor só em memória pelo tempo da chamada e
     registra o acesso para auditoria. Segredos nunca são serializados em
     checkpoints.
+    -   **Formato no MVP** (tabela `credentials`, escrito pelo Go em
+        `internal/platform/secrets`): AES-256-GCM; a chave de 32 bytes vem
+        do ambiente (`CREDENTIALS_KEY`), identificada por `key_id`, e as
+        chaves antigas (`CREDENTIALS_OLD_KEYS`) continuam decifrando. Cada
+        registro tem `nonce` de 12 bytes aleatórios e `ciphertext` com a tag
+        de 16 bytes no fim. O AAD é `organization_id || credential_id` (os
+        16 bytes de cada UUID), o que impede usar o texto cifrado em outra
+        organização ou em outro registro. Só credenciais com
+        `revoked_at IS NULL` são válidas.
+    -   Cada decifragem gera o evento de auditoria `credential.decrypt`, com
+        o motivo (ex.: `provider_test`, `run`) e sem o valor.
 -   **Redaction:** um filtro aplicado a logs, eventos e `tool_executions`
     remove valores de credenciais conhecidas do Run e padrões comuns (chaves
     de API, tokens Bearer, JWT).
 -   **Rede:** o engine só sai para provedores cadastrados e para a allowlist
     de `http_get`. Egress de ferramentas passa por proxy com bloqueio de
     faixas privadas e de metadata de nuvem.
+    -   **Regra de egress** (a mesma do Go, `internal/platform/egress`): o IP
+        é checado no momento da conexão, depois da resolução de DNS, o que
+        cobre nomes que resolvem para endereços internos e DNS rebinding.
+        Ficam bloqueados loopback, redes privadas, link-local (inclui
+        169.254.169.254), CGNAT, IPv6 ULA, multicast, endereços não
+        especificados, reservados e de documentação, NAT64, 6to4 e Teredo.
+        A exceção são os `host:porta` de `PROVIDER_ALLOWED_HOSTS`, liberados
+        pelo administrador (ex.: `ollama:11434`). Fora dessa lista, só
+        `https`. Redirects não são seguidos, proxies do ambiente são
+        ignorados e o tamanho da resposta é limitado.
 -   **Auditoria:** transições de Run, tool calls, decisões `Deny` e acessos a
     credenciais geram registros consumidos pelo Go em `AuditLogs`.
 

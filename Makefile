@@ -12,12 +12,16 @@ TEST_DATABASE_URL ?= postgres://nexora:$(shell grep -E '^POSTGRES_PASSWORD=' .en
 help: ## Lista os comandos
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-12s %s\n", $$1, $$2}'
 
-env: ## Cria o .env (se não existir) e gera a chave JWT (se faltar)
+env: ## Cria o .env (se não existir) e gera as chaves que faltarem
 	@test -f .env || (cp .env.example .env && chmod 600 .env && echo ".env criado a partir de .env.example: troque as senhas")
 	@grep -qE '^JWT_PRIVATE_KEY=.+' .env || ( \
 	  sed -i '/^JWT_PRIVATE_KEY=/d' .env && \
 	  echo "JWT_PRIVATE_KEY=$$(openssl genpkey -algorithm ed25519 | base64 -w0)" >> .env && \
 	  echo "chave JWT Ed25519 gerada no .env")
+	@grep -qE '^CREDENTIALS_KEY=.+' .env || ( \
+	  sed -i '/^CREDENTIALS_KEY=/d' .env && \
+	  echo "CREDENTIALS_KEY=$$(openssl rand -base64 32)" >> .env && \
+	  echo "chave AES-256 das credenciais gerada no .env")
 
 up: env ## Sobe todo o ambiente (PROFILES=ollama para incluir o Ollama)
 	$(COMPOSE) $(if $(PROFILES),--profile $(PROFILES)) up -d --build --wait
