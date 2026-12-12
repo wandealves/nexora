@@ -135,12 +135,17 @@ Depois do MVP: Approval Center, RAG e base de conhecimento, MCP e sandbox
 
 ## Em aberto
 
-- **Teste com modelos reais:** as fatias 4 e 5 foram verificadas só com um
-  provedor falso. Falta conversar com um modelo do Ollama do compose e
-  usar o bge-m3 de verdade, o que depende de baixar os modelos
-  (`ollama pull llama3.2:1b`, cerca de 1,3 GB, e `ollama pull bge-m3`,
-  cerca de 1,2 GB). O teste do bge-m3 em português também confirma a
-  escolha do modelo de embeddings.
+- **Teste com modelos reais (feito em 12/12/2026, `qwen3:8b` e `bge-m3` no
+  Ollama do compose, só CPU):** funcionaram `current_time` (116 s), salvar
+  memória numa conversa e encontrá-la em outra com o bge-m3 (61 s e 74 s),
+  e uma tarefa (51 s). Pendências encontradas:
+  - o modo de raciocínio do Qwen3 é lento na CPU: uma pergunta com duas
+    ferramentas gastou os 1024 tokens de saída raciocinando e passou do
+    prazo de 240 s. Avaliar uma opção para desligar o raciocínio
+    (`think: false` no Ollama) por modelo, ou limites maiores;
+  - numa tarefa, o modelo inventou a data em vez de chamar `current_time`.
+    É comportamento do modelo, não da plataforma, mas vale testar modelos
+    maiores ou instruções mais firmes.
 - **Rotas no web:** a navegação não tem URL própria; recarregar a página
   volta para o início.
 - **Workspaces:** criar, renomear e excluir ainda respondem 501; cada
