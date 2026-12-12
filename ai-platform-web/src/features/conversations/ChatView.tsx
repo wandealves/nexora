@@ -17,12 +17,14 @@ import {
 } from '../../services/conversations'
 import { ApiError } from '../../services/http'
 import { toFormErrors } from '../../shared/errors'
-import { runErrorMessage } from './runErrors'
+import { runErrorMessage, toolLabel } from './runErrors'
 
 type ActiveRun = { id: string; status: RunStatus }
 /** Texto da resposta em andamento; tail = começou a ser recebido no meio. */
 type Partial = { runId: string; text: string; tail: boolean }
 type Pending = { content: string; key: string }
+/** Ferramenta chamada pelo agente na resposta em andamento. */
+type ToolLine = { runId: string; id: string; name: string; done: boolean; ok: boolean; summary: string }
 
 const newKey = () => crypto.randomUUID()
 
@@ -38,6 +40,7 @@ export function ChatView({ conversationId, onBack }: { conversationId: string; o
   const [messages, setMessages] = useState<Message[] | null>(null)
   const [run, setRun] = useState<ActiveRun | null>(null)
   const [partial, setPartial] = useState<Partial | null>(null)
+  const [tools, setTools] = useState<ToolLine[]>([])
   const [runError, setRunError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
@@ -77,6 +80,7 @@ export function ChatView({ conversationId, onBack }: { conversationId: string; o
       // A mensagem final (ou o texto parcial salvo ao interromper) vem do histórico.
       setMessages(await listMessages(conversationId))
       setPartial(null)
+      setTools([])
     },
     [conversationId],
   )
@@ -107,6 +111,27 @@ export function ChatView({ conversationId, onBack }: { conversationId: string; o
           const msg = data.message as Message
           setMessages((list) => (list && !list.some((m) => m.id === msg.id) ? [...list, msg] : list))
           setPartial(null)
+          setTools([])
+          return
+        }
+        case 'tool.called': {
+          const id = String(data.tool_call_id ?? '')
+          const name = String(data.name ?? '')
+          setTools((list) =>
+            list.some((t) => t.id === id)
+              ? list
+              : [...list.filter((t) => t.runId === ev.run_id), { runId: ev.run_id, id, name, done: false, ok: true, summary: '' }],
+          )
+          return
+        }
+        case 'tool.completed': {
+          const id = String(data.tool_call_id ?? '')
+          const done = { done: true, ok: data.ok === true, summary: String(data.summary ?? '') }
+          setTools((list) =>
+            list.some((t) => t.id === id)
+              ? list.map((t) => (t.id === id ? { ...t, ...done } : t))
+              : [...list, { runId: ev.run_id, id, name: String(data.name ?? ''), ...done }],
+          )
           return
         }
         case 'run.error':
@@ -231,6 +256,13 @@ export function ChatView({ conversationId, onBack }: { conversationId: string; o
           <li key={m.id} className={`message ${m.role}`}>
             <span className="sr-only">{m.role === 'user' ? 'Você:' : 'Agente:'} </span>
             {m.content}
+          </li>
+        ))}
+        {tools.map((t) => (
+          <li key={t.id} className="message tool" data-testid="tool-line">
+            {toolLabel(t.name)}
+            {t.done ? (t.ok ? ' ✓' : ' — falhou') : '…'}
+            {t.done && t.summary ? <span className="muted"> ({t.summary})</span> : null}
           </li>
         ))}
         {partial && (

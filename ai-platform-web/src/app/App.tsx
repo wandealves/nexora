@@ -5,9 +5,22 @@ import { AuthProvider } from '../features/auth/AuthProvider'
 import { useAuth, type Session } from '../features/auth/AuthContext'
 import { AgentsPage } from '../features/agents/AgentsPage'
 import { ConversationsPage } from '../features/conversations/ConversationsPage'
+import { MemoriesPage } from '../features/memories/MemoriesPage'
 import { ProvidersPage } from '../features/providers/ProvidersPage'
+import { TasksPage } from '../features/tasks/TasksPage'
+import { UsagePage } from '../features/usage/UsagePage'
 
-type View = 'home' | 'conversations' | 'agents' | 'providers'
+type View = 'home' | 'conversations' | 'tasks' | 'agents' | 'memories' | 'providers' | 'usage'
+
+const nav: { view: View; label: string }[] = [
+  { view: 'home', label: 'Início' },
+  { view: 'conversations', label: 'Conversas' },
+  { view: 'tasks', label: 'Tarefas' },
+  { view: 'agents', label: 'Agentes' },
+  { view: 'memories', label: 'Memórias' },
+  { view: 'providers', label: 'Provedores' },
+  { view: 'usage', label: 'Consumo' },
+]
 
 function Shell() {
   const auth = useAuth()
@@ -24,28 +37,17 @@ function Shell() {
         </div>
         {auth.status === 'authenticated' && (
           <nav className="actions" aria-label="Principal">
-            <button type="button" className="secondary" aria-current={view === 'home'} onClick={() => setView('home')}>
-              Início
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              aria-current={view === 'conversations'}
-              onClick={() => setView('conversations')}
-            >
-              Conversas
-            </button>
-            <button type="button" className="secondary" aria-current={view === 'agents'} onClick={() => setView('agents')}>
-              Agentes
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              aria-current={view === 'providers'}
-              onClick={() => setView('providers')}
-            >
-              Provedores
-            </button>
+            {nav.map((n) => (
+              <button
+                key={n.view}
+                type="button"
+                className="secondary"
+                aria-current={view === n.view}
+                onClick={() => setView(n.view)}
+              >
+                {n.label}
+              </button>
+            ))}
           </nav>
         )}
       </header>
@@ -53,6 +55,12 @@ function Shell() {
         <AuthPage />
       ) : view === 'conversations' ? (
         <ConversationsPage onGoToAgents={() => setView('agents')} />
+      ) : view === 'tasks' ? (
+        <TasksPage onGoToAgents={() => setView('agents')} />
+      ) : view === 'memories' ? (
+        <MemoriesPage />
+      ) : view === 'usage' ? (
+        <UsageView />
       ) : view === 'agents' ? (
         <AgentsPage onGoToProviders={() => setView('providers')} />
       ) : view === 'providers' ? (
@@ -62,6 +70,11 @@ function Shell() {
       )}
     </main>
   )
+}
+
+function UsageView() {
+  const auth = useAuth()
+  return <UsagePage isOwner={auth.status === 'authenticated' && auth.session.role === 'organization_owner'} />
 }
 
 function Home({ session, onLogout }: { session: Session; onLogout: () => Promise<void> }) {

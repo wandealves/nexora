@@ -16,7 +16,23 @@ const messages: Record<string, string> = {
   resume_limit: 'A execução foi interrompida várias vezes e não pôde continuar.',
   dispatch_failed: 'Não foi possível iniciar a resposta. Tente de novo.',
   unsupported_snapshot: 'A versão publicada do agente não é compatível. Publique o agente de novo.',
+  org_budget_exceeded: 'O limite de gasto mensal da organização foi atingido. Fale com o dono da organização.',
+  tool_error_limit: 'As ferramentas do agente falharam várias vezes seguidas. Tente de novo mais tarde.',
+  unsafe_resume: 'A execução foi interrompida no meio de uma ação e não pôde ser retomada com segurança.',
+  embeddings_unavailable: 'O serviço de memórias está indisponível. Tente de novo em instantes.',
+  cancelled: 'A execução foi cancelada.',
 }
+
+/** Descrição curta do que o agente está fazendo com cada ferramenta. */
+const toolLabels: Record<string, string> = {
+  current_time: 'Consultando a hora',
+  http_get: 'Lendo uma página da web',
+  memory_search: 'Buscando nas memórias',
+  memory_save: 'Salvando uma memória',
+  kb_search: 'Buscando na base de conhecimento',
+}
+
+export const toolLabel = (name: string) => toolLabels[name] ?? `Usando ${name}`
 
 export function runErrorMessage(code: string | null | undefined, fallback?: string | null): string {
   return (code && messages[code]) || fallback || 'A resposta falhou. Tente de novo.'

@@ -112,6 +112,40 @@ describe('ChatView', () => {
     expect(await screen.findByRole('button', { name: 'Enviar' })).toBeDefined()
   })
 
+  it('mostra as ferramentas usadas na resposta em andamento', async () => {
+    const { stream, setHistory } = setup()
+    await typeAndSend('Que horas são?')
+    expect(await screen.findByRole('button', { name: 'Parar' })).toBeDefined()
+    act(() => stream.emit('run.status_changed', { status: 'running' }))
+    act(() => stream.emit('tool.called', { tool_call_id: 't1', name: 'current_time', arguments: {} }))
+    await waitFor(() => expect(screen.getByTestId('tool-line').textContent).toBe('Consultando a hora…'))
+    act(() =>
+      stream.emit('tool.completed', { tool_call_id: 't1', name: 'current_time', ok: true, summary: '2026-12-11T10:00Z' }),
+    )
+    await waitFor(() => expect(screen.getByTestId('tool-line').textContent).toContain('Consultando a hora ✓'))
+    expect(screen.getByTestId('tool-line').textContent).toContain('2026-12-11T10:00Z')
+    act(() => stream.emit('tool.called', { tool_call_id: 't2', name: 'http_get', arguments: { url: 'https://x' } }))
+    act(() => stream.emit('tool.completed', { tool_call_id: 't2', name: 'http_get', ok: false, summary: '' }))
+    await waitFor(() => expect(screen.getAllByTestId('tool-line').at(1)?.textContent).toContain('falhou'))
+
+    const final = msg('m2', 'assistant', 'São 10h.')
+    setHistory([msg('m1', 'user', 'Que horas são?'), final])
+    act(() => stream.emit('message.completed', { message: final }))
+    act(() => stream.emit('run.status_changed', { status: 'succeeded' }))
+    await waitFor(() => expect(screen.queryAllByTestId('tool-line')).toHaveLength(0))
+    expect(await screen.findByText('São 10h.')).toBeDefined()
+  })
+
+  it('explica quando o limite mensal da organização acaba', async () => {
+    const { stream } = setup({
+      'GET /api/v1/runs/r1': () => json(200, run('failed', { error_code: 'org_budget_exceeded' })),
+    })
+    await typeAndSend('Oi')
+    expect(await screen.findByRole('button', { name: 'Parar' })).toBeDefined()
+    act(() => stream.emit('run.status_changed', { status: 'failed', error_code: 'org_budget_exceeded' }))
+    expect(await screen.findByText(/limite de gasto mensal da organização/)).toBeDefined()
+  })
+
   it('Shift+Enter não envia', async () => {
     const { fn } = setup()
     const box = await screen.findByLabelText('Mensagem')
