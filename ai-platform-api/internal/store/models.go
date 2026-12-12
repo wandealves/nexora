@@ -720,29 +720,31 @@ type Task struct {
 }
 
 type TaskExecution struct {
-	ID             uuid.UUID
-	OrganizationID uuid.UUID
-	OwnerUserID    uuid.UUID
-	TaskID         *uuid.UUID
-	ConversationID *uuid.UUID
-	AgentVersionID uuid.UUID
-	Status         RunStatus
-	IdempotencyKey string
-	Limits         []byte
-	LeaseOwner     *string
-	LeaseUntil     *time.Time
-	Deadline       *time.Time
-	ResumeCount    int32
-	InputTokens    int64
-	OutputTokens   int64
-	CostUsd        pgtype.Numeric
-	ErrorCode      *string
-	ErrorMessage   *string
-	CorrelationID  string
-	CreatedAt      time.Time
-	StartedAt      *time.Time
-	FinishedAt     *time.Time
-	UpdatedAt      time.Time
+	ID              uuid.UUID
+	OrganizationID  uuid.UUID
+	OwnerUserID     uuid.UUID
+	TaskID          *uuid.UUID
+	ConversationID  *uuid.UUID
+	AgentVersionID  uuid.UUID
+	Status          RunStatus
+	IdempotencyKey  string
+	Limits          []byte
+	LeaseOwner      *string
+	LeaseUntil      *time.Time
+	Deadline        *time.Time
+	ResumeCount     int32
+	InputTokens     int64
+	OutputTokens    int64
+	CostUsd         pgtype.Numeric
+	ErrorCode       *string
+	ErrorMessage    *string
+	CorrelationID   string
+	CreatedAt       time.Time
+	StartedAt       *time.Time
+	FinishedAt      *time.Time
+	UpdatedAt       time.Time
+	PublishAttempts int32
+	LastPublishedAt *time.Time
 }
 
 type ToolExecution struct {

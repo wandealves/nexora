@@ -486,7 +486,10 @@ export interface paths {
         /** Lista conversas */
         get: operations["listConversations"];
         put?: never;
-        /** Cria conversa */
+        /**
+         * Cria conversa
+         * @description O agente precisa estar ativo (409 `agent_not_active`).
+         */
         post: operations["createConversation"];
         delete?: never;
         options?: never;
@@ -530,6 +533,9 @@ export interface paths {
          * @description Retorna 202 com a mensagem do usuário e o Run criado. A resposta do
          *     agente chega por `GET /conversations/{id}/events`. Repetir a chamada
          *     com o mesmo `Idempotency-Key` devolve o mesmo resultado.
+         *
+         *     409 com `code`: `run_in_progress` (já há uma execução ativa na
+         *     conversa), `agent_not_active` ou `conversation_archived`.
          */
         post: operations["sendMessage"];
         delete?: never;
@@ -549,10 +555,21 @@ export interface paths {
         };
         /**
          * Stream de eventos da conversa (SSE)
-         * @description `text/event-stream`. Cada evento tem `id` (sequência para retomada),
-         *     `event` (um dos tipos de `ConversationEventType`) e `data` (JSON do
-         *     `ConversationEvent`). Para retomar após reconexão, envie
-         *     `Last-Event-ID`.
+         * @description `text/event-stream`. Cada evento tem `id` (posição no stream, para
+         *     retomada), `event` (um dos tipos de `ConversationEventType`) e `data`
+         *     (JSON do `ConversationEvent`). Para retomar após reconexão, envie
+         *     `Last-Event-ID`; sem ele, só chegam eventos novos. Um comentário
+         *     `: ping` é enviado a cada 15 s.
+         *
+         *     O stream é de curta duração (cerca de 1 h): a fonte durável é o
+         *     histórico de mensagens e `GET /runs/{id}`.
+         *
+         *     `data` por tipo:
+         *     - `run.status_changed`: `{status, error_code?}`
+         *     - `message.delta`: `{text, step_id}`
+         *     - `message.completed`: `{message}` (um `Message`)
+         *     - `usage.recorded`: `{input_tokens, output_tokens, cost_usd, estimated}`
+         *     - `run.error`: `{code, message, retryable}`
          */
         get: operations["streamConversationEvents"];
         put?: never;
@@ -574,7 +591,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancela a execução em andamento na conversa */
+        /**
+         * Cancela a execução em andamento na conversa
+         * @description Sem execução ativa, 409 `no_active_run`.
+         */
         post: operations["stopConversation"];
         delete?: never;
         options?: never;
@@ -595,6 +615,25 @@ export interface paths {
         put?: never;
         /** Arquiva conversa */
         post: operations["archiveConversation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** Consulta uma execução (status, erro e consumo) */
+        get: operations["getRun"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1051,6 +1090,7 @@ export interface components {
             id: string;
             /** Format: uuid */
             agent_id: string;
+            agent_name: string;
             /** Format: uuid */
             workspace_id: string;
             title: string;
@@ -2552,6 +2592,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Conversation"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Execução */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
                 };
             };
             401: components["responses"]["Unauthorized"];

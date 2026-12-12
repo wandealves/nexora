@@ -96,3 +96,7 @@ func (*Server) StreamConversationEvents(context.Context, gen.StreamConversationE
 func (*Server) UpdateWorkspace(context.Context, gen.UpdateWorkspaceRequestObject) (gen.UpdateWorkspaceResponseObject, error) {
 	return nil, ErrNotImplemented
 }
+
+func (*Server) GetRun(context.Context, gen.GetRunRequestObject) (gen.GetRunResponseObject, error) {
+	return nil, ErrNotImplemented
+}
