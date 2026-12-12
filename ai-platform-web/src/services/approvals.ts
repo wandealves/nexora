@@ -18,3 +18,6 @@ export const reject = (id: string, reason: string) =>
     method: 'POST',
     body: JSON.stringify(reason.trim() ? { reason: reason.trim() } : {}),
   })
+
+/** Evento da janela disparado depois de cada decisão (atualiza o contador da navegação). */
+export const APPROVALS_CHANGED = 'nexora:approvals-changed'

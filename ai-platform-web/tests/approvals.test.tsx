@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { App } from '../src/app/App'
 import { ApprovalsPage } from '../src/features/approvals/ApprovalsPage'
+import { APPROVALS_CHANGED } from '../src/services/approvals'
 import { setAccessToken } from '../src/services/http'
 import { fakeFetch, json, session } from './fakeApi'
 
@@ -40,6 +41,19 @@ describe('Approval Center', () => {
     })
     render(<App />)
     expect(await screen.findByLabelText('1 pendente(s)')).toBeDefined()
+  })
+
+  it('decidir em qualquer lugar atualiza o contador na hora', async () => {
+    let count = 1
+    fakeFetch({
+      'POST /api/v1/auth/refresh': () => json(200, { ...session, access_token: 't' }),
+      'GET /api/v1/approvals': () => json(200, { items: count ? [pending] : [], pending_count: count }),
+    })
+    render(<App />)
+    expect(await screen.findByLabelText('1 pendente(s)')).toBeDefined()
+    count = 0
+    window.dispatchEvent(new Event(APPROVALS_CHANGED))
+    await waitFor(() => expect(screen.queryByLabelText('1 pendente(s)')).toBeNull())
   })
 
   it('mostra o pedido com os argumentos exatos e aprova', async () => {

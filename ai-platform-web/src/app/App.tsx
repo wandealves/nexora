@@ -10,7 +10,7 @@ import { MemoriesPage } from '../features/memories/MemoriesPage'
 import { ProvidersPage } from '../features/providers/ProvidersPage'
 import { TasksPage } from '../features/tasks/TasksPage'
 import { UsagePage } from '../features/usage/UsagePage'
-import { listApprovals } from '../services/approvals'
+import { APPROVALS_CHANGED, listApprovals } from '../services/approvals'
 
 type View = 'home' | 'conversations' | 'tasks' | 'approvals' | 'agents' | 'memories' | 'providers' | 'usage'
 
@@ -41,7 +41,11 @@ function usePendingApprovals(enabled: boolean) {
     if (!enabled) return
     refresh()
     const timer = setInterval(refresh, PENDING_POLL_MS)
-    return () => clearInterval(timer)
+    window.addEventListener(APPROVALS_CHANGED, refresh)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener(APPROVALS_CHANGED, refresh)
+    }
   }, [enabled, refresh])
   return { count: enabled ? count : 0, refresh }
 }

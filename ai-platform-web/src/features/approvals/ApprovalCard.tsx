@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import { approve, reject, type Approval } from '../../services/approvals'
+import { APPROVALS_CHANGED, approve, reject, type Approval } from '../../services/approvals'
 import { toFormErrors } from '../../shared/errors'
 
 /** O que o cartão precisa saber do pedido (o evento do chat traz só isto). */
@@ -54,6 +54,7 @@ export function ApprovalCard({ approval, onDecided }: Props) {
     setError(null)
     try {
       await (kind === 'approved' ? approve(approval.id) : reject(approval.id, reason))
+      window.dispatchEvent(new Event(APPROVALS_CHANGED))
       onDecided(kind)
     } catch (err) {
       setError(toFormErrors(err).message)
