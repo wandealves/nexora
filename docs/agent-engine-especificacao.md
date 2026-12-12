@@ -523,8 +523,8 @@ tenant. Ele pode ser exibido ao usuário.
            |       |  |  +-----> Failed
            |       |  +--------> Cancelled
            |       +-----------> TimedOut
-           |
-   (Posterior) WaitingForApproval <--> Running
+           |       ação exige aprovação
+           +-----> WaitingForApproval --(decidido ou vencido)--> Queued
 ```
 
 | De | Para | Gatilho | Quem |
@@ -539,8 +539,9 @@ tenant. Ele pode ser exibido ao usuário.
 | Running | WaitingForInput | Ferramenta `ask_user` [Posterior] | Worker |
 | WaitingForInput | Running | Nova mensagem do usuário | Engine |
 | WaitingForInput | Cancelled / TimedOut | Cancelamento / expiração | Engine |
-| Running | WaitingForApproval | Ação exige aprovação [Posterior] | Worker |
-| WaitingForApproval | Running / Cancelled | Aprovado / rejeitado [Posterior] | Engine |
+| Running | WaitingForApproval | Ferramenta exige aprovação (seção 9.5) | Worker |
+| WaitingForApproval | Queued | Aprovado, recusado ou vencido | Go (decisão ou `expire_approvals`) |
+| WaitingForApproval | Cancelled | Parar a conversa ou cancelar a tarefa | Go |
 
 Invariantes:
 
@@ -551,9 +552,10 @@ Invariantes:
     estado, e o worker aborta sem efeito colateral.
 -   Cada transição gera exatamente um evento `run.status_changed` com `seq`
     crescente.
--   No MVP, `WaitingForApproval` existe no enum, mas nenhuma transição leva a
-    ele. `WaitingForInput` também fica para depois: no MVP, o Run termina ao
-    responder e a próxima mensagem cria outro Run.
+-   Desde a fatia 6, `WaitingForApproval` é usado (seção 9.5): o Run fica
+    sem dono enquanto espera, e o tempo parado não conta no prazo.
+    `WaitingForInput` fica para depois: o Run termina ao responder e a
+    próxima mensagem cria outro Run.
 
 ### 6.2 Step
 
@@ -682,9 +684,11 @@ Responsabilidades de cada adaptador:
 -   Uma ferramenta só aparece para o modelo se **todas** as condições valerem:
     1.  está habilitada na versão do agente (`AgentTools`);
     2.  os `required_scopes` estão contidos em `ctx.security.scopes`;
-    3.  o risco é permitido pela política vigente (MVP: `read` e `draft`);
-    4.  não está bloqueada por kill switch (`killswitch:tool:<nome>`);
-    5.  o modelo declara `supports_tools`.
+    3.  não está bloqueada por kill switch (`killswitch:tool:<nome>`);
+    4.  o modelo declara `supports_tools`.
+
+    Todos os riscos são oferecidos desde a fatia 6; quem decide se a chamada
+    pede aprovação é o worker, pela tabela da seção 9.5.
 
     No MVP, o escopo exigido é `tool:<nome>`, emitido pelo Go para cada
     ferramenta da versão publicada.
@@ -731,15 +735,85 @@ Erro de ferramenta volta ao modelo como `ToolResult(ok=False)`; três
 seguidos encerram o Run com `tool_error_limit`; passar de `max_tool_calls`
 encerra com `limit_exceeded`.
 
-Ferramentas `write`, `destructive` e `external_irreversible` ficam fora do
-MVP até o Approval Center (seção 10.1 do documento-base).
+Ferramentas do workspace (fatia 6), executadas pelo `sandbox-runner`
+(seção 9.6), sempre na pasta da organização e do agente da versão
+publicada:
+
+| Ferramenta | Risco | Idempotente | Descrição |
+|---|---|---|---|
+| `fs_list` | read | Sim | Lista arquivos e pastas (filtro glob, recursivo opcional) |
+| `fs_read` | read | Sim | Lê arquivo de texto (até 100 mil caracteres; binário é recusado) |
+| `fs_write` | write | Sim | Cria ou substitui; a versão anterior vai para `.nexora/history` |
+| `fs_edit` | write | Não | Substitui um trecho que aparece exatamente uma vez |
+| `fs_delete` | destructive | Não | Move para `.nexora/trash` |
+| `shell_exec` | write | Não | `bash -c` num contêiner descartável, cwd `/workspace`; config do agente: `network`, `timeout_seconds` (até 600), `memory_mb` (128 a 4096) |
+
+A pasta `.nexora` é reservada: as ferramentas do agente não escrevem
+nela. O conteúdo de `fs_write` e `fs_edit` não vai para auditoria nem
+eventos, só o tamanho; quem decide a aprovação vê o conteúdo (até 4000
+caracteres por argumento).
+
+### 9.5 Approval Center (fatia 6)
+
+Política = risco da ferramenta x autonomia do agente:
+
+| Risco \ Autonomia | assistant | assisted | controlled_autonomous | proactive |
+|---|---|---|---|---|
+| read, draft | auto | auto | auto | auto |
+| write | aprovação | aprovação | auto | auto |
+| destructive | aprovação | aprovação | aprovação | auto |
+| external_irreversible | aprovação | aprovação | aprovação | aprovação |
+
+Autonomia desconhecida conta como `assistant`.
+
+Fluxo:
+
+1.  Antes de abrir o Step da ferramenta, o worker procura a aprovação de
+    `(run_id, tool_call_id)`.
+2.  Sem aprovação: numa transação, grava `approvals` (prévia dos
+    argumentos, `payload_hash` = sha256 de ferramenta, versão, argumentos
+    canônicos, Run e `tool_call_id`, validade de 24 h) e passa o Run a
+    `waiting_for_approval` por CAS no lease, soltando o lease e gravando
+    `waiting_since`. Emite `approval.requested` e
+    `run.status_changed(waiting_for_approval)` e para, sem encerrar o Run.
+3.  O Go decide (`POST /approvals/{id}/approve|reject`): numa transação,
+    grava a decisão, devolve o Run a `queued` com o `deadline` empurrado
+    pelo tempo parado e audita; depois do commit, publica `run.start` e o
+    evento `approval.decided`. Pedidos vencidos são marcados por
+    `expire_approvals()` e o Run também volta à fila.
+4.  O worker que pega o Run sempre carrega o checkpoint (mesmo vindo de
+    `queued`) e rederiva a chamada pendente. Aprovado com o mesmo hash:
+    executa uma vez. Recusado, cancelado ou com hash diferente:
+    `ToolResult(ok=False, error_code="rejected")` com o motivo, para o
+    modelo seguir sem a ação (não conta como falha seguida de ferramenta).
+    Vencido: o Run termina em `failed` com `approval_expired`.
+
+Parar a conversa ou cancelar a tarefa durante a espera cancela o Run e os
+pedidos pendentes dele (`cancelled`).
+
+### 9.6 Sandbox (fatia 6)
+
+-   Serviço `sandbox-runner` (Go, só biblioteca padrão), o único com acesso
+    ao socket do Docker. O engine e a API falam com ele por HTTP numa rede
+    interna (`sandbox`, sem saída), com token próprio (`RUNNER_TOKEN`).
+-   Workspace por agente em `WORKSPACES_ROOT/{org}/{agent}` (volume
+    `nexora_workspaces`, ou uma pasta do host com `WORKSPACES_HOST_PATH`).
+    As operações de arquivo usam `os.Root`: `..` e links para fora são
+    recusados.
+-   Cada `shell_exec` roda num contêiner descartável da imagem
+    `nexora-sandbox` (Debian slim com bash, python, node, git, curl, jq):
+    usuário 1000, rootfs só leitura, `cap-drop ALL`, `no-new-privileges`,
+    `/tmp` em tmpfs, limites de PIDs, memória (sem swap), CPU e tempo, saída
+    cortada em 64 KB por fluxo, só a pasta do agente montada e rede
+    desligada por padrão. Usa `runsc` (gVisor) se estiver instalado; senão,
+    `runc` endurecido.
+-   Contêineres que sobrarem (queda do runner) são removidos a cada minuto.
 
 ### 9.4 Regras
 
 -   A saída de ferramenta é sempre dado **não confiável** (seção 10.3).
 -   Segredos nunca entram em argumentos, resultados, prompts, logs ou eventos.
--   **[Posterior]** Ferramentas que executam código rodam em sandbox (container
-    isolado com limites de CPU, memória, disco, tempo e rede). Diretório
+-   Ferramentas que executam código rodam em sandbox (seção 9.6). Diretório
     separado não conta como isolamento.
 -   **[Posterior]** Ferramentas MCP passam pelo mesmo pipeline: o servidor MCP
     é registrado como integração e cada ferramenta exposta recebe um
@@ -1103,7 +1177,7 @@ integração com OpenAI-compatible (fake) e com Ollama real.
 |---|---|---|
 | 1 | Usar LangGraph no MVP? | Não. O loop da seção 7 é simples; avaliar na Fase 3 (multiagente) atrás da interface `AgentRuntime`. |
 | 2 | Streaming via Redis Streams + Go, ou WebSocket direto do engine? | Redis Streams: mantém o Go como único ponto público e de autenticação. |
-| 3 | Tecnologia de sandbox | Avaliar gVisor, Firecracker ou Kata na Fase 2. Docker puro sem hardening não basta. |
+| 3 | Tecnologia de sandbox | Decidido na fatia 6: contêiner Docker endurecido por comando, com gVisor (`runsc`) quando instalado (seção 9.6). Firecracker ou Kata continuam opções para multi-tenant hospedado. |
 | 4 | Custo de modelos locais | Preço 0 com tokens contabilizados; custo de infraestrutura fica para FinOps. |
 | 5 | Modelo de embeddings padrão | `bge-m3` no Ollama (decidido na fatia 5); benchmark em português com o modelo real ainda pendente. |
 | 6 | Motor de políticas declarativas | OPA ou Cedar, a decidir junto com o Approval Center. |

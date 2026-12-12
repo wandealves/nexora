@@ -19,10 +19,17 @@ banco (com RLS) → web, com testes de isolamento entre organizações e usuári
 | 3 | Agentes: rascunho, versões publicadas, ciclo de vida, ferramentas permitidas | Pronta | `7cb7b77` … `6bf3f71` |
 | 4 | Conversa com streaming: Run no Go → RabbitMQ → engine → SSE | Pronta | `27f597d` … `7c49f58` |
 | 5 | Ferramentas (`current_time`, `http_get`, memórias), tarefas assíncronas, consumo e limite mensal | Pronta | `75c988a` … `ea072a8` |
+| 6 | Agente que age no computador: workspace, sandbox e Approval Center | Pronta | `7b34778` … `c2152c7` |
+| 7 | Provedores por CLI (Claude Code, Gemini CLI, Copilot CLI) via ACP | Planejada | |
+| 8 | Rotinas (cron), webhooks de entrada e skills (`SKILL.md`) | Planejada | |
+| 9 | Multiagente: canais, delegação e pasta compartilhada | Planejada | |
 
-**MVP completo** (falta só o teste com modelos reais, em "Em aberto").
-Depois do MVP: Approval Center, RAG e base de conhecimento, MCP e sandbox
-(Fase 2).
+**MVP completo.** As fatias 6 a 9 transformam o Nexora num "OpenBot
+próprio": agentes persistentes que agem no computador, usam assinaturas
+via CLI, rodam sozinhos por rotinas e trabalham em equipe, sempre em
+sandbox e com aprovação conforme a autonomia. O OpenBot (licença PolyForm
+Noncommercial) serve só de referência de ideias: nada de código, nome,
+marca ou visual dele.
 
 ## O que cada fatia entregou
 
@@ -110,6 +117,28 @@ Depois do MVP: Approval Center, RAG e base de conhecimento, MCP e sandbox
   tarefa até o resultado, relatório de consumo e limite mensal bloqueando a
   resposta seguinte.
 
+### Fatia 6: agente que age no computador
+- `ai-sandbox-runner` (Go): workspace por agente com `os.Root`, histórico e
+  lixeira em `.nexora`, contêiner descartável endurecido por comando, rede
+  desligada por padrão, limpeza de órfãos; único serviço com o socket do
+  Docker, numa rede interna com token.
+- Ferramentas `fs_list`, `fs_read`, `fs_write`, `fs_edit`, `fs_delete` e
+  `shell_exec` (rede, tempo e memória por agente).
+- Approval Center: tabela risco x autonomia, pedido preso ao
+  `payload_hash`, Run pausado de verdade (sem lease e sem gastar prazo),
+  retomada do checkpoint por qualquer worker, recusa com motivo devolvida
+  ao modelo, validade de 24 h. Liberados `controlled_autonomous` e
+  `proactive`.
+- API: `/approvals` e `/agents/{id}/files` (envio e exclusão auditados),
+  Parar e Cancelar também durante a espera.
+- Web: aba Aprovações com contador, pedido dentro da conversa, autonomia
+  explicada, opções do sandbox e seção Arquivos no editor do agente.
+- Verificado no compose com o provedor falso: criar `notas.md` só depois
+  de aprovar; `shell_exec` aprovado com o engine parado e concluído depois
+  de religá-lo (`wc -l` = 3, uid 1000, sem rede, `ls /` só do contêiner,
+  nenhum contêiner sobrando); `fs_delete` recusado com motivo, arquivo
+  mantido e motivo entregue ao modelo; arquivo visível na seção Arquivos.
+
 ## Decisões tomadas
 
 | Tema | Decisão |
@@ -121,7 +150,10 @@ Depois do MVP: Approval Center, RAG e base de conhecimento, MCP e sandbox
 | `memory_save` | Disponível no MVP, desligada por padrão em cada agente novo (padrão: `current_time` e `memory_search`). |
 | Domínios do `http_get` | Lista `allowed_domains` por agente, na config da ferramenta; sem IPs, portas, `localhost` nem nomes internos. |
 | Modelo de versão publicada | `agent_versions` referencia o modelo, que não pode ser excluído enquanto houver versão publicada usando-o. |
-| Autonomia no MVP | Só `assistant` e `assisted`; os demais níveis esperam o Approval Center. |
+| Autonomia | Os quatro níveis; a tabela risco x autonomia (spec, 9.5) decide o que pede aprovação. |
+| Sandbox | Contêiner Docker descartável por comando, criado só pelo `sandbox-runner`; gVisor quando instalado. Opções do sandbox na config do `shell_exec`, sem snapshot v2. |
+| Aprovação | Presa ao `payload_hash`; validade de 24 h; o prazo do Run para enquanto espera. |
+| Portas do compose | Publicadas só em `127.0.0.1`, para um sandbox com rede não alcançar os serviços pelo IP do host. |
 | Embeddings | bge-m3 no Ollama, 1024 dimensões, da plataforma (`EMBEDDINGS_URL`/`EMBEDDINGS_MODEL`), não do provedor do usuário. |
 | Eventos do engine para o navegador | Só pelo Redis Stream da conversa (`conv:{id}:events`), lido pelo SSE do Go; o Postgres é a fonte durável. |
 | `engine.events` | Não criado: o consumo é lido de `usage_records` e o limite é aplicado pelo engine. Fica para quando houver consumidores reais. |
@@ -153,7 +185,12 @@ Depois do MVP: Approval Center, RAG e base de conhecimento, MCP e sandbox
 - **Circuit breaker:** implementado por contagem de falhas (5 em 60 s), mais
   simples que a proporção por janela descrita na spec.
 
-- **Tecnologia de sandbox:** escolher na Fase 2.
+- **gVisor:** o runner usa `runsc` se estiver instalado; nesta máquina só há
+  `runc` (endurecido). Instalar o gVisor melhora o isolamento sem mudar
+  código.
+- **Fatias 7 a 9:** escopo no plano; cada uma é detalhada quando a anterior
+  terminar. Na 7, confirmar nas docs oficiais como cada CLI faz login e
+  fala ACP.
 - **LangGraph:** fora do MVP, salvo decisão em contrário.
 - **Público inicial e forma de lançamento** (SaaS, self-hosted ou ambos):
   ainda não definidos no documento de produto.
