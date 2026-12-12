@@ -37,7 +37,8 @@ async function parse<T>(resp: Response): Promise<T> {
 
 function send(path: string, init: RequestInit, token: string | null): Promise<Response> {
   const headers = new Headers(init.headers)
-  if (init.body !== undefined) headers.set('Content-Type', 'application/json')
+  // JSON por padrão; uploads binários mandam o próprio Content-Type.
+  if (init.body !== undefined && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
   if (token) headers.set('Authorization', `Bearer ${token}`)
   return fetch(path, { ...init, headers, credentials: 'same-origin' })
 }

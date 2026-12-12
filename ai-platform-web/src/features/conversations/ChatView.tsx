@@ -15,7 +15,9 @@ import {
   type Run,
   type RunStatus,
 } from '../../services/conversations'
+import { listApprovals } from '../../services/approvals'
 import { ApiError } from '../../services/http'
+import { ApprovalCard, type ApprovalRequest } from '../approvals/ApprovalCard'
 import { toFormErrors } from '../../shared/errors'
 import { runErrorMessage, toolLabel } from './runErrors'
 
@@ -41,6 +43,8 @@ export function ChatView({ conversationId, onBack }: { conversationId: string; o
   const [run, setRun] = useState<ActiveRun | null>(null)
   const [partial, setPartial] = useState<Partial | null>(null)
   const [tools, setTools] = useState<ToolLine[]>([])
+  // Pedido de aprovação do Run ativo (o Run fica parado até a decisão).
+  const [approval, setApproval] = useState<ApprovalRequest | null>(null)
   const [runError, setRunError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
@@ -52,6 +56,26 @@ export function ChatView({ conversationId, onBack }: { conversationId: string; o
   useEffect(() => {
     runRef.current = run
   }, [run])
+  // Run que parou esperando aprovação nesta tela.
+  const waitedRef = useRef<string | null>(null)
+
+  // Aberta com o Run já esperando: busca o pedido pendente dele.
+  const waitingRunId = run?.status === 'waiting_for_approval' ? run.id : null
+  useEffect(() => {
+    if (!waitingRunId) return
+    waitedRef.current = waitingRunId
+    let active = true
+    listApprovals('pending').then(
+      (r) => {
+        const a = r.items.find((x) => x.run_id === waitingRunId)
+        if (active && a) setApproval((cur) => cur ?? a)
+      },
+      () => {},
+    )
+    return () => {
+      active = false
+    }
+  }, [waitingRunId])
 
   /** Aplica conversa, histórico e Run ativo carregados por load(). */
   const apply = useCallback(({ c, msgs, r }: Loaded) => {
@@ -81,6 +105,7 @@ export function ChatView({ conversationId, onBack }: { conversationId: string; o
       setMessages(await listMessages(conversationId))
       setPartial(null)
       setTools([])
+      setApproval(null)
     },
     [conversationId],
   )
@@ -95,11 +120,28 @@ export function ChatView({ conversationId, onBack }: { conversationId: string; o
             void finish(ev.run_id, status, data.error_code as string | undefined)
             return
           }
+          const previous = runRef.current
           setRun({ id: ev.run_id, status })
-          // "running" de novo = retomada após queda: a resposta recomeça.
-          if (status === 'running') setPartial({ runId: ev.run_id, text: '', tail: false })
+          // "running" de novo = retomada após queda: a resposta recomeça. Na
+          // volta de uma aprovação, o texto já mostrado continua valendo.
+          const afterApproval = previous?.id === ev.run_id && previous.status !== 'running'
+          if (status === 'running' && !(afterApproval && waitedRef.current === ev.run_id)) {
+            setPartial({ runId: ev.run_id, text: '', tail: false })
+          }
+          if (status === 'waiting_for_approval') waitedRef.current = ev.run_id
           return
         }
+        case 'approval.requested':
+          setApproval({
+            id: String(data.approval_id ?? ''),
+            tool_name: String(data.name ?? ''),
+            risk: data.risk as ApprovalRequest['risk'],
+            arguments: (data.arguments as Record<string, unknown>) ?? {},
+          })
+          return
+        case 'approval.decided':
+          setApproval((a) => (a?.id === data.approval_id ? null : a))
+          return
         case 'message.delta':
           setPartial((p) =>
             p?.runId === ev.run_id
@@ -269,10 +311,25 @@ export function ChatView({ conversationId, onBack }: { conversationId: string; o
           <li className="message assistant streaming" aria-busy="true" data-testid="partial">
             <span className="sr-only">Agente: </span>
             {partial.tail && partial.text ? '… ' : ''}
-            {partial.text || (run?.status === 'queued' ? 'Na fila…' : 'Pensando…')}
+            {partial.text ||
+              (run?.status === 'waiting_for_approval'
+                ? 'Aguardando a sua aprovação…'
+                : run?.status === 'queued'
+                  ? 'Na fila…'
+                  : 'Pensando…')}
           </li>
         )}
       </ol>
+
+      {approval && run && (
+        <ApprovalCard
+          approval={approval}
+          onDecided={(kind) => {
+            setApproval(null)
+            setNotice(kind === 'approved' ? null : 'Ação recusada; o agente vai continuar sem ela.')
+          }}
+        />
+      )}
 
       {runError && (
         <p role="alert" className="form-error">

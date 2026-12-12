@@ -1,7 +1,15 @@
 import { useState } from 'react'
 
 /** Exclusão em dois cliques, sem diálogo do navegador. */
-export function ConfirmButton({ label, onConfirm }: { label: string; onConfirm: () => Promise<void> }) {
+export function ConfirmButton({
+  label,
+  onConfirm,
+  confirmLabel = 'Confirmar exclusão',
+}: {
+  label: string
+  onConfirm: () => Promise<void>
+  confirmLabel?: string
+}) {
   const [armed, setArmed] = useState(false)
   if (!armed) {
     return (
@@ -20,7 +28,7 @@ export function ConfirmButton({ label, onConfirm }: { label: string; onConfirm: 
           void onConfirm()
         }}
       >
-        Confirmar exclusão
+        {confirmLabel}
       </button>
       <button type="button" className="secondary" onClick={() => setArmed(false)}>
         Cancelar

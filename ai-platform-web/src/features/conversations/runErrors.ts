@@ -21,6 +21,8 @@ const messages: Record<string, string> = {
   unsafe_resume: 'A execução foi interrompida no meio de uma ação e não pôde ser retomada com segurança.',
   embeddings_unavailable: 'O serviço de memórias está indisponível. Tente de novo em instantes.',
   cancelled: 'A execução foi cancelada.',
+  approval_expired: 'O pedido de aprovação venceu sem resposta, e a execução foi encerrada.',
+  sandbox_unavailable: 'O sandbox dos agentes está indisponível. Tente de novo em instantes.',
 }
 
 /** Descrição curta do que o agente está fazendo com cada ferramenta. */
@@ -30,6 +32,12 @@ const toolLabels: Record<string, string> = {
   memory_search: 'Buscando nas memórias',
   memory_save: 'Salvando uma memória',
   kb_search: 'Buscando na base de conhecimento',
+  fs_list: 'Listando arquivos',
+  fs_read: 'Lendo um arquivo',
+  fs_write: 'Escrevendo um arquivo',
+  fs_edit: 'Editando um arquivo',
+  fs_delete: 'Movendo um arquivo para a lixeira',
+  shell_exec: 'Rodando um comando no sandbox',
 }
 
 export const toolLabel = (name: string) => toolLabels[name] ?? `Usando ${name}`

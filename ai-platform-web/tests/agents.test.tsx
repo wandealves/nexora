@@ -53,6 +53,7 @@ const base = {
   'GET /api/v1/agents/a1': () => json(200, agent),
   'GET /api/v1/agents/a1/tools': () => json(200, { tools: [{ name: 'current_time' }, { name: 'memory_search' }], draft_revision: 1 }),
   'GET /api/v1/agents/a1/versions': () => json(200, { items: [] }),
+  'GET /api/v1/agents/a1/files': () => json(200, { entries: [], truncated: false }),
 }
 
 type Fn = ReturnType<typeof fakeFetch>
@@ -208,5 +209,41 @@ describe('AgentsPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Novo agente' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Ir para Provedores' }))
     expect(go).toHaveBeenCalledOnce()
+  })
+})
+
+describe('AgentsPage: autonomia e arquivos', () => {
+  it('oferece os quatro níveis de autonomia', async () => {
+    fakeFetch(base)
+    render(<AgentsPage onGoToProviders={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Abrir Atendente' }))
+    const select = (await screen.findByLabelText('Autonomia')) as HTMLSelectElement
+    expect([...select.options].map((o) => o.value)).toEqual(['assistant', 'assisted', 'controlled_autonomous', 'proactive'])
+  })
+
+  it('lista, mostra e envia arquivos do agente', async () => {
+    let entries = [{ path: 'notas.md', type: 'file', size: 3, modified: '' }]
+    const fn = fakeFetch({
+      ...base,
+      'GET /api/v1/agents/a1/files': () => json(200, { entries, truncated: false }),
+      'GET /api/v1/agents/a1/files/content': () => new Response('oi\n', { status: 200 }),
+      'PUT /api/v1/agents/a1/files/content': () => {
+        entries = [...entries, { path: 'dados.csv', type: 'file', size: 4, modified: '' }]
+        return json(200, { existed: false, bytes: 4 })
+      },
+    })
+    render(<AgentsPage onGoToProviders={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Abrir Atendente' }))
+    expect(await screen.findByText('notas.md')).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ver' }))
+    expect((await screen.findByLabelText('Conteúdo de notas.md')).textContent).toContain('oi')
+
+    const file = new File(['a,b\n'], 'dados.csv', { type: 'text/csv' })
+    fireEvent.change(screen.getByLabelText('Arquivo para enviar'), { target: { files: [file] } })
+    expect(await screen.findByText('dados.csv')).toBeDefined()
+    const put = fn.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(String(put?.[0])).toBe('/api/v1/agents/a1/files/content?path=dados.csv')
+    expect(new Headers(put?.[1]?.headers).get('Content-Type')).toBe('application/octet-stream')
   })
 })

@@ -250,3 +250,62 @@ describe('subscribe', () => {
     expect(fn).toHaveBeenCalledOnce()
   })
 })
+
+describe('ChatView com aprovação', () => {
+  const args = { path: 'notas.md', content: 'oi' }
+
+  it('mostra o pedido na conversa, aprova e continua no mesmo stream', async () => {
+    const { fn, stream, setHistory } = setup({
+      'POST /api/v1/approvals/ap1/approve': () => json(200, {}),
+    })
+    await typeAndSend('Crie notas.md')
+    expect(await screen.findByRole('button', { name: 'Parar' })).toBeDefined()
+    act(() => stream.emit('run.status_changed', { status: 'running' }))
+    act(() => stream.emit('message.delta', { text: 'Vou criar.' }))
+    act(() =>
+      stream.emit('approval.requested', { approval_id: 'ap1', tool_call_id: 't1', name: 'fs_write', risk: 'write', arguments: args }),
+    )
+    act(() => stream.emit('run.status_changed', { status: 'waiting_for_approval' }))
+    const card = await screen.findByRole('article', { name: 'Pedido de aprovação: fs_write' })
+    expect(card.textContent).toContain('notas.md')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Aprovar' }))
+    await waitFor(() => expect(calls(fn, 'POST', '/api/v1/approvals/ap1/approve')).toHaveLength(1))
+    await waitFor(() => expect(screen.queryByRole('article')).toBeNull())
+
+    // O Run volta à fila e retoma; o texto já mostrado continua.
+    act(() => stream.emit('approval.decided', { approval_id: 'ap1', decision: 'approved' }))
+    act(() => stream.emit('run.status_changed', { status: 'queued' }))
+    act(() => stream.emit('run.status_changed', { status: 'running' }))
+    act(() => stream.emit('message.delta', { text: ' Pronto.' }))
+    await waitFor(() => expect(screen.getByTestId('partial').textContent).toContain('Vou criar. Pronto.'))
+
+    const final = msg('m2', 'assistant', 'Vou criar. Pronto.')
+    setHistory([msg('m1', 'user', 'Crie notas.md'), final])
+    act(() => stream.emit('message.completed', { message: final }))
+    act(() => stream.emit('run.status_changed', { status: 'succeeded' }))
+    expect(await screen.findByText('Vou criar. Pronto.')).toBeDefined()
+  })
+
+  it('ao abrir com o Run esperando, busca e mostra o pedido pendente', async () => {
+    setup({
+      'GET /api/v1/conversations/c1': () => json(200, { ...conv, active_run_id: 'r1' }),
+      'GET /api/v1/runs/r1': () => json(200, run('waiting_for_approval')),
+      'GET /api/v1/approvals': () =>
+        json(200, {
+          items: [{ id: 'ap9', run_id: 'r1', tool_name: 'shell_exec', risk: 'write', arguments: { command: 'wc -l notas.md' } }],
+          pending_count: 1,
+        }),
+    })
+    const card = await screen.findByRole('article', { name: 'Pedido de aprovação: shell_exec' })
+    expect(card.querySelector('pre')?.textContent).toBe('wc -l notas.md')
+    expect(screen.getByTestId('partial').textContent).toContain('Aguardando a sua aprovação')
+  })
+
+  it('explica quando o pedido venceu', async () => {
+    const { stream } = setup({ 'GET /api/v1/runs/r1': () => json(200, run('failed', { error_code: 'approval_expired' })) })
+    await typeAndSend('Crie notas.md')
+    act(() => stream.emit('run.status_changed', { status: 'failed', error_code: 'approval_expired' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('venceu sem resposta')
+  })
+})

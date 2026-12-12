@@ -22,6 +22,7 @@ import { ApiError } from '../../services/http'
 import { listAllModels, type Model } from '../../services/providers'
 import { ConfirmButton } from '../../shared/ConfirmButton'
 import { noErrors, toFormErrors, type FormErrors } from '../../shared/errors'
+import { AgentFiles } from './AgentFiles'
 import { ToolsField } from './ToolsField'
 
 type Props = {
@@ -233,12 +234,18 @@ export function AgentEditor({ agentId, onSaved, onRemoved, onOpen, onBack, onGoT
           </label>
           <label className="field">
             <span>Autonomia</span>
-            <select name="autonomy_level" defaultValue={a?.autonomy_level ?? 'assistant'}>
-              <option value="assistant">Assistente (só responde)</option>
-              <option value="assisted">Assistido</option>
+            <select name="autonomy_level" defaultValue={a?.autonomy_level ?? 'assistant'} aria-describedby="autonomy-help">
+              <option value="assistant">Assistente: pede aprovação para escrever</option>
+              <option value="assisted">Assistido: pede aprovação para escrever</option>
+              <option value="controlled_autonomous">Autonomia controlada: escreve sozinho, pede para apagar</option>
+              <option value="proactive">Proativo: escreve e apaga sozinho</option>
             </select>
           </label>
         </div>
+        <p id="autonomy-help" className="muted">
+          Ler e consultar é sempre automático. Ações irreversíveis fora da plataforma sempre pedem a sua aprovação. Os
+          pedidos aparecem na conversa e na aba Aprovações.
+        </p>
         <label className="field">
           <span>Personalidade</span>
           <textarea name="personality" rows={2} defaultValue={a?.personality} />
@@ -332,6 +339,8 @@ export function AgentEditor({ agentId, onSaved, onRemoved, onOpen, onBack, onGoT
           onRemoved={onRemoved}
         />
       )}
+
+      {a && <AgentFiles agentId={a.id} />}
 
       {versions.length > 0 && (
         <section className="card">
