@@ -389,7 +389,7 @@ export interface paths {
          */
         put: operations["updateProvider"];
         post?: never;
-        /** Exclui provedor */
+        /** Exclui provedor e seus modelos (409 se algum estiver em uso) */
         delete: operations["deleteProvider"];
         options?: never;
         head?: never;
@@ -428,6 +428,30 @@ export interface paths {
         /** Cadastra modelo */
         post: operations["createModel"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/models/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** Consulta modelo */
+        get: operations["getModel"];
+        /**
+         * Atualiza modelo
+         * @description O provedor do modelo não muda; `provider_id` precisa ser o atual.
+         */
+        put: operations["updateModel"];
+        post?: never;
+        /** Exclui modelo (409 se estiver em uso por agente) */
+        delete: operations["deleteModel"];
         options?: never;
         head?: never;
         patch?: never;
@@ -900,9 +924,16 @@ export interface components {
         ProviderInput: {
             name: string;
             type: components["schemas"]["ProviderType"];
-            /** Format: uri */
+            /**
+             * Format: uri
+             * @description `https` obrigatório, exceto para hosts liberados pelo administrador
+             *     (ex.: Ollama local). Endereços internos só são aceitos nesse caso.
+             */
             base_url: string;
-            /** @description Gravada criptografada; nunca é retornada */
+            /**
+             * @description Gravada criptografada; nunca é retornada. Na atualização, omitida
+             *     mantém a atual e `""` remove.
+             */
             api_key?: string;
             /** @default 60 */
             timeout_seconds: number;
@@ -930,7 +961,9 @@ export interface components {
             ok: boolean;
             latency_ms?: number;
             available_models?: string[];
-            error_code?: string;
+            /** @enum {string} */
+            error_code?: "blocked_destination" | "unreachable" | "timeout" | "auth_failed" | "invalid_response";
+            /** @description Mensagem genérica; nunca reproduz o corpo da resposta do provedor */
             error_message?: string;
             /** Format: date-time */
             tested_at: string;
@@ -2141,6 +2174,86 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
+            default: components["responses"]["Error"];
+        };
+    };
+    getModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Modelo */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Model"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelInput"];
+            };
+        };
+        responses: {
+            /** @description Atualizado */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Model"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Excluído */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             default: components["responses"]["Error"];
         };

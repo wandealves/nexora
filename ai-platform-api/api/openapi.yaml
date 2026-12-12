@@ -584,7 +584,7 @@ paths:
     delete:
       tags: [providers]
       operationId: deleteProvider
-      summary: Exclui provedor
+      summary: Exclui provedor e seus modelos (409 se algum estiver em uso)
       responses:
         "204": { description: Excluído }
         "401": { $ref: "#/components/responses/Unauthorized" }
@@ -646,6 +646,54 @@ paths:
               schema: { $ref: "#/components/schemas/Model" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /api/v1/models/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [models]
+      operationId: getModel
+      summary: Consulta modelo
+      responses:
+        "200":
+          description: Modelo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Model" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        default: { $ref: "#/components/responses/Error" }
+    put:
+      tags: [models]
+      operationId: updateModel
+      summary: Atualiza modelo
+      description: O provedor do modelo não muda; `provider_id` precisa ser o atual.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ModelInput" }
+      responses:
+        "200":
+          description: Atualizado
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Model" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [models]
+      operationId: deleteModel
+      summary: Exclui modelo (409 se estiver em uso por agente)
+      responses:
+        "204": { description: Excluído }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         default: { $ref: "#/components/responses/Error" }
 
@@ -1346,12 +1394,20 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 120 }
         type: { $ref: "#/components/schemas/ProviderType" }
-        base_url: { type: string, format: uri, maxLength: 2048 }
+        base_url:
+          type: string
+          format: uri
+          maxLength: 2048
+          description: |
+            `https` obrigatório, exceto para hosts liberados pelo administrador
+            (ex.: Ollama local). Endereços internos só são aceitos nesse caso.
         api_key:
           type: string
           writeOnly: true
           maxLength: 4096
-          description: Gravada criptografada; nunca é retornada
+          description: |
+            Gravada criptografada; nunca é retornada. Na atualização, omitida
+            mantém a atual e `""` remove.
         timeout_seconds: { type: integer, minimum: 1, maximum: 600, default: 60 }
     Provider:
       type: object
@@ -1387,8 +1443,12 @@ components:
         available_models:
           type: array
           items: { type: string }
-        error_code: { type: string }
-        error_message: { type: string }
+        error_code:
+          type: string
+          enum: [blocked_destination, unreachable, timeout, auth_failed, invalid_response]
+        error_message:
+          type: string
+          description: Mensagem genérica; nunca reproduz o corpo da resposta do provedor
         tested_at: { type: string, format: date-time }
 
     # ---------------------------------------------------------- models
