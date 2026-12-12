@@ -1,6 +1,10 @@
 # Ambiente local completo da Nexora.
 # Uso (na raiz do repositório): make up   |   make down
 # Variáveis: .env na raiz (copie de .env.example).
+#
+# As portas são publicadas só em 127.0.0.1: um comando de agente com rede
+# ligada no sandbox (bridge do Docker) não alcança Redis, Postgres etc. pelo
+# IP da máquina.
 name: nexora
 
 services:
@@ -16,7 +20,7 @@ services:
       - postgres-data:/var/lib/postgresql
       - ../database/init:/docker-entrypoint-initdb.d:ro
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U nexora -d nexora"]
       interval: 5s
@@ -26,7 +30,7 @@ services:
   redis:
     image: redis:8.12-alpine
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -39,8 +43,8 @@ services:
       RABBITMQ_DEFAULT_USER: nexora
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?defina no .env}
     ports:
-      - "${RABBITMQ_PORT:-5672}:5672"
-      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
@@ -76,6 +80,8 @@ services:
       EMBEDDINGS_URL: ${EMBEDDINGS_URL:-http://ollama:11434}
       EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-bge-m3}
       ENGINE_CONTEXT_PRIVATE_KEY: ${ENGINE_CONTEXT_PRIVATE_KEY:?rode make env para gerar}
+      RUNNER_URL: http://sandbox-runner:8100
+      RUNNER_TOKEN: ${RUNNER_TOKEN:?rode make env para gerar}
       # Desenvolvimento em http://localhost: o cookie não pode exigir HTTPS.
       COOKIE_SECURE: "false"
       ALLOWED_ORIGINS: http://localhost:${WEB_PORT:-3000},http://localhost:5173
@@ -83,14 +89,17 @@ services:
       TRUSTED_PROXIES: 172.30.0.0/16
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    networks: [default, sandbox]
     ports:
-      - "${API_PORT:-8080}:8080"
+      - "127.0.0.1:${API_PORT:-8080}:8080"
     depends_on:
       migrate:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
       rabbitmq:
+        condition: service_healthy
+      sandbox-runner:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "/usr/local/bin/api", "healthcheck"]
@@ -112,11 +121,14 @@ services:
       ENGINE_PROVIDER_ALLOWED_HOSTS: ${PROVIDER_ALLOWED_HOSTS:-ollama:11434}
       ENGINE_EMBEDDINGS_URL: ${EMBEDDINGS_URL:-http://ollama:11434}
       ENGINE_EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-bge-m3}
+      ENGINE_RUNNER_URL: http://sandbox-runner:8100
+      ENGINE_RUNNER_TOKEN: ${RUNNER_TOKEN:?rode make env para gerar}
     # Permite liberar um provedor rodando na máquina (host.docker.internal).
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    networks: [default, sandbox]
     ports:
-      - "${ENGINE_PORT:-8090}:8090"
+      - "127.0.0.1:${ENGINE_PORT:-8090}:8090"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -124,16 +136,43 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      sandbox-runner:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8090/health', timeout=3)"]
       interval: 5s
       timeout: 5s
       retries: 20
 
+  # Único serviço com o socket do Docker: roda os comandos dos agentes em
+  # contêineres descartáveis (imagem nexora-sandbox:local, make sandbox-image)
+  # e guarda os arquivos de cada agente. Só alcançável pela rede interna.
+  sandbox-runner:
+    build: ../../ai-sandbox-runner
+    environment:
+      RUNNER_TOKEN: ${RUNNER_TOKEN:?rode make env para gerar}
+      WORKSPACES_ROOT: /workspaces
+      WORKSPACES_VOLUME: nexora_workspaces
+      # Com WORKSPACES_HOST_PATH, os arquivos ficam nessa pasta do seu PC.
+      WORKSPACES_HOST_PATH: ${WORKSPACES_HOST_PATH:-}
+      SANDBOX_IMAGE: ${SANDBOX_IMAGE:-nexora-sandbox:local}
+      SANDBOX_RUNTIME: ${SANDBOX_RUNTIME:-}
+    group_add:
+      - "${DOCKER_GID:?rode make env para gerar}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${WORKSPACES_HOST_PATH:-workspaces}:/workspaces
+    networks: [sandbox]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/runner", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   web:
     build: ../../ai-platform-web
     ports:
-      - "${WEB_PORT:-3000}:8080"
+      - "127.0.0.1:${WEB_PORT:-3000}:8080"
     depends_on:
       api:
         condition: service_healthy
@@ -150,14 +189,19 @@ services:
     volumes:
       - ollama-data:/root/.ollama
     ports:
-      - "${OLLAMA_PORT:-11434}:11434"
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
 
 networks:
   default:
     ipam:
       config:
         - subnet: 172.30.0.0/16
+  # API e engine ↔ runner. Interna: sem saída para a internet.
+  sandbox:
+    internal: true
 
 volumes:
   postgres-data:
   ollama-data:
+  workspaces:
+    name: nexora_workspaces

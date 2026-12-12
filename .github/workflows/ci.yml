@@ -13,6 +13,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runner:
+    name: Sandbox runner (Go)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai-sandbox-runner
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: ai-sandbox-runner/go.mod
+          cache: false
+      - name: Imagem do sandbox
+        run: docker build -t nexora-sandbox:local ../infrastructure/sandbox
+      - run: go vet ./...
+      - run: test -z "$(gofmt -l .)"
+      - name: Testes (com isolamento no Docker real)
+        run: go test -count=1 ./...
+        env:
+          TEST_SANDBOX_IMAGE: nexora-sandbox:local
+
   api:
     name: API (Go)
     runs-on: ubuntu-latest
