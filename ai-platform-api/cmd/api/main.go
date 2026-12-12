@@ -16,8 +16,11 @@ import (
 
 	"github.com/wandealves/nexora/ai-platform-api/internal/api"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/identity"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/providers"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/config"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/db"
+	"github.com/wandealves/nexora/ai-platform-api/internal/platform/egress"
+	"github.com/wandealves/nexora/ai-platform-api/internal/platform/secrets"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/telemetry"
 )
 
@@ -83,6 +86,16 @@ func run() error {
 	idSvc := identity.NewService(pool, tokens, identity.NewRedisLimiter(rdb, "ratelimit:"),
 		identity.Config{RefreshTTL: cfg.RefreshTokenTTL}, log)
 
+	keyring, err := secrets.NewKeyring(cfg.CredentialsKeyID, cfg.CredentialsKeys)
+	if err != nil {
+		return err
+	}
+	policy, err := egress.NewPolicy(cfg.ProviderAllowedHosts)
+	if err != nil {
+		return err
+	}
+	provSvc := providers.NewService(pool, keyring, policy, log)
+
 	handler, err := api.NewServer(api.Deps{
 		Log:            log,
 		DB:             pool,
@@ -90,6 +103,7 @@ func run() error {
 		RabbitMQAddr:   cfg.RabbitMQAddr,
 		Tokens:         tokens,
 		Identity:       identity.NewHandlers(idSvc, cfg.CookieSecure, cfg.AllowedOrigins),
+		Providers:      providers.NewHandlers(provSvc),
 		TrustedProxies: cfg.TrustedProxies,
 	}).Handler()
 	if err != nil {

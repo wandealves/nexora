@@ -27,6 +27,12 @@ type Config struct {
 	CookieSecure     bool
 	AllowedOrigins   []string
 	TrustedProxies   []netip.Prefix
+
+	// Chaves AES-256 das credenciais por key_id; CredentialsKeyID cifra, as
+	// demais (CREDENTIALS_OLD_KEYS) só decifram, para permitir rotação.
+	CredentialsKeys      map[string][]byte
+	CredentialsKeyID     string
+	ProviderAllowedHosts []string // host:porta internos liberados (ex.: ollama:11434)
 }
 
 func Load() (Config, error) {
@@ -37,6 +43,10 @@ func Load() (Config, error) {
 		RedisAddr:    get("REDIS_ADDR", "localhost:6379"),
 		RabbitMQAddr: get("RABBITMQ_ADDR", "localhost:5672"),
 		JWTKeyID:     get("JWT_KEY_ID", "k1"),
+
+		CredentialsKeyID:     get("CREDENTIALS_KEY_ID", "c1"),
+		CredentialsKeys:      map[string][]byte{},
+		ProviderAllowedHosts: list("PROVIDER_ALLOWED_HOSTS"),
 	}
 	var errs []error
 	if c.DatabaseURL == "" {
@@ -50,6 +60,27 @@ func Load() (Config, error) {
 		errs = append(errs, fmt.Errorf("JWT_PRIVATE_KEY não é base64 válido: %w", err))
 	} else {
 		c.JWTPrivateKeyPEM = pem
+	}
+
+	if key := os.Getenv("CREDENTIALS_KEY"); key == "" {
+		errs = append(errs, errors.New("CREDENTIALS_KEY é obrigatório (32 bytes em base64; veja `make env`)"))
+	} else if raw, err := base64.StdEncoding.DecodeString(key); err != nil || len(raw) != 32 {
+		errs = append(errs, errors.New("CREDENTIALS_KEY precisa ser base64 de 32 bytes"))
+	} else {
+		c.CredentialsKeys[c.CredentialsKeyID] = raw
+	}
+	for _, entry := range list("CREDENTIALS_OLD_KEYS") {
+		id, key, ok := strings.Cut(entry, ":")
+		raw, err := base64.StdEncoding.DecodeString(key)
+		if !ok || id == "" || err != nil || len(raw) != 32 {
+			errs = append(errs, errors.New("CREDENTIALS_OLD_KEYS: use key_id:base64 (32 bytes), separados por vírgula"))
+			continue
+		}
+		if _, dup := c.CredentialsKeys[id]; dup {
+			errs = append(errs, fmt.Errorf("CREDENTIALS_OLD_KEYS: key_id %q repetido", id))
+			continue
+		}
+		c.CredentialsKeys[id] = raw
 	}
 
 	c.ShutdownTimeout = duration("SHUTDOWN_TIMEOUT", 15*time.Second, &errs)

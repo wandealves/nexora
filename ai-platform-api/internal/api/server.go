@@ -14,6 +14,7 @@ import (
 
 	"github.com/wandealves/nexora/ai-platform-api/internal/api/gen"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/identity"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/providers"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/httpx"
 )
 
@@ -27,19 +28,29 @@ type Deps struct {
 	RabbitMQAddr   string
 	Tokens         TokenVerifier
 	Identity       *identity.Handlers
+	Providers      *providers.Handlers
 	TrustedProxies []netip.Prefix
 }
 
 // Server compõe os handlers dos módulos. Cada módulo implementa a sua parte
 // da gen.StrictServerInterface; o que falta está em stubs.go (501).
 type Server struct {
-	*identity.Handlers
+	*identityHandlers
+	*providersHandlers
 	deps Deps
 }
 
+// Apelidos dão nomes distintos aos campos embutidos (todos se chamam Handlers).
+type (
+	identityHandlers  = identity.Handlers
+	providersHandlers = providers.Handlers
+)
+
 var _ gen.StrictServerInterface = (*Server)(nil)
 
-func NewServer(d Deps) *Server { return &Server{Handlers: d.Identity, deps: d} }
+func NewServer(d Deps) *Server {
+	return &Server{identityHandlers: d.Identity, providersHandlers: d.Providers, deps: d}
+}
 
 // Handler monta o http.Handler com rotas geradas e middlewares globais.
 func (s *Server) Handler() (http.Handler, error) {

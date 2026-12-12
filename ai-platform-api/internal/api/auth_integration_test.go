@@ -20,7 +20,10 @@ import (
 
 	"github.com/wandealves/nexora/ai-platform-api/internal/api"
 	"github.com/wandealves/nexora/ai-platform-api/internal/modules/identity"
+	"github.com/wandealves/nexora/ai-platform-api/internal/modules/providers"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/db"
+	"github.com/wandealves/nexora/ai-platform-api/internal/platform/egress"
+	"github.com/wandealves/nexora/ai-platform-api/internal/platform/secrets"
 	"github.com/wandealves/nexora/ai-platform-api/internal/platform/tenancy"
 	"github.com/wandealves/nexora/ai-platform-api/internal/testutil/pgtest"
 )
@@ -36,6 +39,12 @@ type authEnv struct {
 // newAuthEnv sobe a API completa sobre um banco temporário migrado. Com
 // withRedis, liga o rate limit no Redis de TEST_REDIS_ADDR (ou pula o teste).
 func newAuthEnv(t *testing.T, withRedis bool) authEnv {
+	t.Helper()
+	return newEnv(t, withRedis, nil)
+}
+
+// newEnv é newAuthEnv com hosts internos liberados para os provedores.
+func newEnv(t *testing.T, withRedis bool, allowedHosts []string) authEnv {
 	t.Helper()
 	adminURL := pgtest.NewDatabase(t)
 	pgtest.Migrate(t, adminURL, "up")
@@ -59,11 +68,20 @@ func newAuthEnv(t *testing.T, withRedis bool) authEnv {
 
 	tokens := newTokens(t)
 	svc := identity.NewService(pool, tokens, limiter, identity.Config{RefreshTTL: 24 * time.Hour}, discardLogger())
+	keyring, err := secrets.NewKeyring("t1", map[string][]byte{"t1": bytes.Repeat([]byte{7}, 32)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := egress.NewPolicy(allowedHosts)
+	if err != nil {
+		t.Fatal(err)
+	}
 	h, err := api.NewServer(api.Deps{
-		Log:      discardLogger(),
-		DB:       pool,
-		Tokens:   tokens,
-		Identity: identity.NewHandlers(svc, true, []string{allowedOrigin}),
+		Log:       discardLogger(),
+		DB:        pool,
+		Tokens:    tokens,
+		Identity:  identity.NewHandlers(svc, true, []string{allowedOrigin}),
+		Providers: providers.NewHandlers(providers.NewService(pool, keyring, policy, discardLogger())),
 	}).Handler()
 	if err != nil {
 		t.Fatal(err)

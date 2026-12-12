@@ -37,14 +37,6 @@ func (*Server) CreateMemory(context.Context, gen.CreateMemoryRequestObject) (gen
 	return nil, ErrNotImplemented
 }
 
-func (*Server) CreateModel(context.Context, gen.CreateModelRequestObject) (gen.CreateModelResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) CreateProvider(context.Context, gen.CreateProviderRequestObject) (gen.CreateProviderResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
 func (*Server) CreateTask(context.Context, gen.CreateTaskRequestObject) (gen.CreateTaskResponseObject, error) {
 	return nil, ErrNotImplemented
 }
@@ -58,10 +50,6 @@ func (*Server) DeleteAgent(context.Context, gen.DeleteAgentRequestObject) (gen.D
 }
 
 func (*Server) DeleteMemory(context.Context, gen.DeleteMemoryRequestObject) (gen.DeleteMemoryResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) DeleteProvider(context.Context, gen.DeleteProviderRequestObject) (gen.DeleteProviderResponseObject, error) {
 	return nil, ErrNotImplemented
 }
 
@@ -86,10 +74,6 @@ func (*Server) GetConversation(context.Context, gen.GetConversationRequestObject
 }
 
 func (*Server) GetOrganization(context.Context, gen.GetOrganizationRequestObject) (gen.GetOrganizationResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) GetProvider(context.Context, gen.GetProviderRequestObject) (gen.GetProviderResponseObject, error) {
 	return nil, ErrNotImplemented
 }
 
@@ -122,14 +106,6 @@ func (*Server) ListMemories(context.Context, gen.ListMemoriesRequestObject) (gen
 }
 
 func (*Server) ListMessages(context.Context, gen.ListMessagesRequestObject) (gen.ListMessagesResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) ListModels(context.Context, gen.ListModelsRequestObject) (gen.ListModelsResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) ListProviders(context.Context, gen.ListProvidersRequestObject) (gen.ListProvidersResponseObject, error) {
 	return nil, ErrNotImplemented
 }
 
@@ -173,15 +149,7 @@ func (*Server) StreamConversationEvents(context.Context, gen.StreamConversationE
 	return nil, ErrNotImplemented
 }
 
-func (*Server) TestProvider(context.Context, gen.TestProviderRequestObject) (gen.TestProviderResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
 func (*Server) UpdateAgent(context.Context, gen.UpdateAgentRequestObject) (gen.UpdateAgentResponseObject, error) {
-	return nil, ErrNotImplemented
-}
-
-func (*Server) UpdateProvider(context.Context, gen.UpdateProviderRequestObject) (gen.UpdateProviderResponseObject, error) {
 	return nil, ErrNotImplemented
 }
 
