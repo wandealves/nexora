@@ -72,6 +72,9 @@ services:
       CREDENTIALS_KEY_ID: ${CREDENTIALS_KEY_ID:-c1}
       CREDENTIALS_OLD_KEYS: ${CREDENTIALS_OLD_KEYS:-}
       PROVIDER_ALLOWED_HOSTS: ${PROVIDER_ALLOWED_HOSTS:-ollama:11434}
+      # Embeddings da plataforma (memórias); os mesmos do engine.
+      EMBEDDINGS_URL: ${EMBEDDINGS_URL:-http://ollama:11434}
+      EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-bge-m3}
       ENGINE_CONTEXT_PRIVATE_KEY: ${ENGINE_CONTEXT_PRIVATE_KEY:?rode make env para gerar}
       # Desenvolvimento em http://localhost: o cookie não pode exigir HTTPS.
       COOKIE_SECURE: "false"
@@ -107,6 +110,8 @@ services:
       ENGINE_CREDENTIALS_KEY_ID: ${CREDENTIALS_KEY_ID:-c1}
       ENGINE_CREDENTIALS_OLD_KEYS: ${CREDENTIALS_OLD_KEYS:-}
       ENGINE_PROVIDER_ALLOWED_HOSTS: ${PROVIDER_ALLOWED_HOSTS:-ollama:11434}
+      ENGINE_EMBEDDINGS_URL: ${EMBEDDINGS_URL:-http://ollama:11434}
+      ENGINE_EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-bge-m3}
     # Permite liberar um provedor rodando na máquina (host.docker.internal).
     extra_hosts:
       - "host.docker.internal:host-gateway"
