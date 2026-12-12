@@ -18,8 +18,9 @@ banco (com RLS) → web, com testes de isolamento entre organizações e usuári
 | 2 | Provedores e modelos | Pronta | `01c6dcb` … `835f676` |
 | 3 | Agentes: rascunho, versões publicadas, ciclo de vida, ferramentas permitidas | Pronta | `7cb7b77` … `6bf3f71` |
 | 4 | Conversa com streaming: Run no Go → RabbitMQ → engine → SSE | Pronta | `27f597d` … `7c49f58` |
-| 5 | Ferramentas (`current_time`, `http_get`, memórias), tarefas assíncronas e consumo | Próxima | |
+| 5 | Ferramentas (`current_time`, `http_get`, memórias), tarefas assíncronas, consumo e limite mensal | Pronta | `75c988a` … `ea072a8` |
 
+**MVP completo** (falta só o teste com modelos reais, em "Em aberto").
 Depois do MVP: Approval Center, RAG e base de conhecimento, MCP e sandbox
 (Fase 2).
 
@@ -84,6 +85,31 @@ Depois do MVP: Approval Center, RAG e base de conhecimento, MCP e sandbox
   derrubando o engine no meio de uma resposta (o Run foi retomado e
   concluído).
 
+### Fatia 5: ferramentas, memórias, tarefas e consumo
+- Engine: ferramentas oferecidas ao modelo (OpenAI compatível e Ollama, com
+  tool calls em streaming), pipeline com autorização reavaliada na
+  execução, validação por JSON Schema, timeout, truncagem e redaction;
+  `current_time`, `http_get` (só domínios da lista do agente, sem host
+  interno), `memory_search`, `memory_save` e `kb_search` (stub).
+- Resultados de ferramenta delimitados como conteúdo não confiável; o
+  vaivém com ferramentas fica no checkpoint e em `tool_executions`, e a
+  conversa guarda só a resposta final.
+- Memórias com embeddings da plataforma (bge-m3 no Ollama), deduplicação
+  igual no Go e no engine, busca restrita ao usuário e ao agente.
+- Tarefas assíncronas: tarefa e Run na mesma transação, comando
+  `kind = task`, resultado em `tasks.result`, dispatcher também para Runs
+  de tarefa.
+- Limite mensal por organização (`monthly_budget_usd`, só o dono altera),
+  reserva atômica no Redis antes de cada chamada ao modelo e
+  `org_budget_exceeded`; circuit breaker por provedor.
+- Context token com escopo `tool:<nome>` por ferramenta publicada.
+- Web: ferramentas em uso no chat, telas de Tarefas (com consulta a cada
+  2 s), Memórias e Consumo.
+- Verificado no compose com o provedor falso (`fake-tools` e `/api/embed`):
+  conversa usando `current_time`, agente salvando e encontrando memória,
+  tarefa até o resultado, relatório de consumo e limite mensal bloqueando a
+  resposta seguinte.
+
 ## Decisões tomadas
 
 | Tema | Decisão |
@@ -96,8 +122,12 @@ Depois do MVP: Approval Center, RAG e base de conhecimento, MCP e sandbox
 | Domínios do `http_get` | Lista `allowed_domains` por agente, na config da ferramenta; sem IPs, portas, `localhost` nem nomes internos. |
 | Modelo de versão publicada | `agent_versions` referencia o modelo, que não pode ser excluído enquanto houver versão publicada usando-o. |
 | Autonomia no MVP | Só `assistant` e `assisted`; os demais níveis esperam o Approval Center. |
-| Dimensão dos embeddings | 1024 (pensando no bge-m3), ainda sujeita à escolha do modelo. |
-| Eventos do engine para o navegador | Só pelo Redis Stream da conversa (`conv:{id}:events`), lido pelo SSE do Go; o Postgres é a fonte durável. `engine.events` no RabbitMQ fica para a fatia 5. |
+| Embeddings | bge-m3 no Ollama, 1024 dimensões, da plataforma (`EMBEDDINGS_URL`/`EMBEDDINGS_MODEL`), não do provedor do usuário. |
+| Eventos do engine para o navegador | Só pelo Redis Stream da conversa (`conv:{id}:events`), lido pelo SSE do Go; o Postgres é a fonte durável. |
+| `engine.events` | Não criado: o consumo é lido de `usage_records` e o limite é aplicado pelo engine. Fica para quando houver consumidores reais. |
+| Saldo | Limite mensal por organização (vazio = sem limite), alterável só pelo dono; gasto do mês em UTC. |
+| Tarefas | Acompanhadas por consulta (`GET /tasks/{id}` a cada 2 s); o stream continua só para conversas. |
+| Mensagens de ferramenta | Não vão para `messages`; ficam no checkpoint e em `tool_executions`. |
 | Reagendamento de Runs | Feito pelo Go (dispatcher com `runs_needing_dispatch`); o engine não tem reaper. |
 | Context token | Chave Ed25519 própria (`ENGINE_CONTEXT_PRIVATE_KEY`); o engine só tem a pública. |
 | Interromper resposta | Flag `cancel:{run_id}` no Redis; sem comando `run.cancel`. Run ainda na fila é cancelado pelo Go. |
@@ -105,17 +135,19 @@ Depois do MVP: Approval Center, RAG e base de conhecimento, MCP e sandbox
 
 ## Em aberto
 
-- **Fatia 5 herda:** passar ferramentas ao modelo (o engine ainda ignora as
-  ferramentas do agente), `engine.events` para consumo e cobrança, saldo
-  por organização, circuit breaker por provedor e Runs de tarefa (o
-  dispatcher hoje só trata Runs de conversa).
-- **Teste com modelo real:** a fatia 4 foi verificada só com um provedor
-  falso. Falta conversar com um modelo do Ollama do compose, que depende de
-  baixar o modelo (`ollama pull llama3.2:1b`, cerca de 1,3 GB).
+- **Teste com modelos reais:** as fatias 4 e 5 foram verificadas só com um
+  provedor falso. Falta conversar com um modelo do Ollama do compose e
+  usar o bge-m3 de verdade, o que depende de baixar os modelos
+  (`ollama pull llama3.2:1b`, cerca de 1,3 GB, e `ollama pull bge-m3`,
+  cerca de 1,2 GB). O teste do bge-m3 em português também confirma a
+  escolha do modelo de embeddings.
 - **Rotas no web:** a navegação não tem URL própria; recarregar a página
   volta para o início.
+- **Workspaces:** criar, renomear e excluir ainda respondem 501; cada
+  organização usa o workspace padrão.
+- **Circuit breaker:** implementado por contagem de falhas (5 em 60 s), mais
+  simples que a proporção por janela descrita na spec.
 
-- **Modelo de embeddings:** escolher depois de testar em português.
 - **Tecnologia de sandbox:** escolher na Fase 2.
 - **LangGraph:** fora do MVP, salvo decisão em contrário.
 - **Público inicial e forma de lançamento** (SaaS, self-hosted ou ambos):

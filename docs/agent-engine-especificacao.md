@@ -117,7 +117,7 @@ e 9).
 | Redis `cancel:{run_id}` | Go → Engine | Pedido de interrupção (seção 13.2) | Lido a cada Step e durante o streaming |
 | Redis `killswitch:*` | Go → Engine | Kill switch (seção 13.4) | Lido a cada Step |
 | HTTP interno (FastAPI) | Go → Engine | Health e readiness | Síncrono |
-| RabbitMQ `engine.events` (topic) | Engine → Go | Consumo e cobrança | **Fatia 5** (ainda não existe) |
+| Postgres `usage_records` | Engine → Go | Consumo e limite mensal | Gravado pelo engine na transação do Step; o Go só lê |
 
 **Decisão da fatia 4: eventos só pelo Redis.** O engine grava todos os
 eventos da conversa num único Redis Stream; o SSE do Go
@@ -126,9 +126,14 @@ conversa sob RLS, e o `Last-Event-ID` é o ID da entrada no stream. A verdade
 durável fica no Postgres: o engine grava a mensagem do assistente,
 `task_executions`, `execution_steps`, `checkpoints` e `usage_records`. Se o
 stream se perder ou expirar, o cliente recarrega o histórico e
-`GET /runs/{id}`, então perder eventos nunca perde a resposta. A fila
-`engine.events` só será criada quando o Go precisar reagir a eventos
-(consumo e cobrança, fatia 5).
+`GET /runs/{id}`, então perder eventos nunca perde a resposta.
+
+**Decisão da fatia 5: sem `engine.events`.** O Go não precisa reagir a
+eventos para mostrar consumo nem aplicar o limite mensal: o relatório lê
+`usage_records` sob RLS, o gasto da organização vem de `org_month_spend()`
+(seção 13.1) e quem reserva contra o limite é o próprio engine. A fila
+continua prevista para quando houver consumidores reais (cobrança,
+notificações).
 
 O Go também declara a fila `engine.commands` (com os mesmos argumentos do
 engine) e publica com *publisher confirms*: comandos enviados com o engine
@@ -147,6 +152,7 @@ fora do ar ficam guardados.
     "conversation_id": "9f2e...",
     "input_message_id": "41aa..."
   },
+  // ou, para tarefa assíncrona: { "kind": "task", "task_id": "5c7e..." }
   "agent_version_id": "c3b0...",
   "context_token": "<JWT assinado pelo Go, curta duração>",
   "limits": {
@@ -160,6 +166,11 @@ fora do ar ficam guardados.
 }
 ```
 
+Na tarefa (`kind = task`, fatia 5), a entrada é lida de `tasks.input` e o
+resultado vai para `tasks.result`; não há mensagem nem stream de conversa.
+O engine confere no banco que o Run pertence mesmo àquela tarefa (ou
+conversa) e ignora o comando se não bater.
+
 ### 4.3 Context token
 
 -   JWT EdDSA (Ed25519) assinado pelo Go com uma chave **própria**
@@ -168,8 +179,8 @@ fora do ar ficam guardados.
     tokens de usuário. `iss = nexora-api`, `aud = nexora-engine`. `make env`
     gera o par.
 -   Claims: `org` (OrganizationId), `sub` (OwnerUserId), `run`, `agv`
-    (AgentVersionId), `scopes` (ferramentas e recursos autorizados; vazio até
-    a fatia 5), `exp` (prazo do Run + 2 min), `jti`. Cada republicação do
+    (AgentVersionId), `scopes` (um `tool:<nome>` por ferramenta da versão
+    publicada, lido do snapshot pelo Go), `exp` (prazo do Run + 2 min), `jti`. Cada republicação do
     comando leva um token novo.
 -   O engine **rejeita** o comando se o token for inválido ou expirado, ou se
     `run`/`agv` não baterem com o corpo.
@@ -216,7 +227,13 @@ os tipos emitidos são `run.status_changed` (`{status, error_code?}`),
 também escreve no stream quando ele mesmo muda o status (Run cancelado na
 fila, prazo vencido, retomadas esgotadas). Um novo `run.status_changed`
 `running` no mesmo Run indica retomada: o cliente descarta o texto parcial
-e recomeça. `step.*` e `tool.*` entram com as ferramentas, na fatia 5.
+e recomeça.
+
+**Fatia 5:** entram `tool.called` (`{tool_call_id, name, arguments}`, com
+redaction) e `tool.completed` (`{tool_call_id, name, ok, summary,
+error_code?}`). O `summary` tem no máximo 200 caracteres e nunca traz o
+conteúdo de memórias. Runs de tarefa não emitem eventos. `step.*` continua
+só no Postgres (`execution_steps`).
 
 ------------------------------------------------------------------------
 
@@ -474,9 +491,14 @@ EngineError (code, safe_message, retryable)
 │   ├── ProviderAuthError        # retryable = False
 │   ├── ProviderBadRequest       # retryable = False
 │   └── ContextWindowExceeded    # retryable = True após reduzir o contexto
+├── EmbeddingsUnavailable        # retryable = True (fatia 5)
 ├── Cancelled
 └── TimedOut
 ```
+
+Códigos acrescentados na fatia 5: `org_budget_exceeded` (subclasse de
+`BudgetExceeded`), `tool_error_limit` (três erros de ferramenta seguidos),
+`unsafe_resume` (seção 12.3) e `embeddings_unavailable`.
 
 `safe_message` nunca contém segredos, prompts completos nem dados de outro
 tenant. Ele pode ser exibido ao usuário.
@@ -591,6 +613,12 @@ Regras:
     erros seguidos de ferramenta encerram o Run com `Failed`.
 -   Tool calls paralelos ficam para depois; no MVP, a execução é sequencial
     na ordem devolvida pelo modelo.
+-   **Mensagens de ferramenta não vão para `messages` (decisão da fatia 5).**
+    O vaivém assistente → ferramenta → assistente de um Run fica no
+    checkpoint (`turns`) e em `tool_executions`; a conversa guarda só a
+    resposta final, com os trechos de texto separados por linha em branco
+    quando houve ferramenta no meio. Assim o histórico das próximas
+    mensagens vale para qualquer provedor.
 -   Um Run executa em exatamente um worker por vez (lease, seção 12.2).
 
 ------------------------------------------------------------------------
@@ -624,17 +652,21 @@ Responsabilidades de cada adaptador:
     com jitter (base 1 s, teto 20 s), respeitando `Retry-After`.
 -   **Não** há retry depois que o streaming começou a emitir texto ao cliente:
     nesse caso, o Step falha e o fallback não se aplica.
--   Circuit breaker por `(provider_id, model)`: abre com 50% de falhas em uma
-    janela de 20 chamadas e fecha após um teste bem-sucedido (half-open) a cada
-    30 s. O estado fica no Redis, compartilhado entre workers.
+-   Circuit breaker por provedor (implementado na fatia 5, mais simples que
+    a proporção por janela): 5 falhas `ProviderUnavailable` ou
+    `ProviderRateLimited` (depois dos retries) em 60 s abrem o circuito por
+    30 s; uma chamada bem-sucedida zera a contagem. Com o circuito aberto, a
+    chamada falha na hora com `ProviderUnavailable`, o que aciona o modelo
+    reserva. O estado fica no Redis (`cb:provider:{id}:fails` e `:open`),
+    compartilhado entre workers.
 
 ### 8.3 Roteamento
 
 -   **[MVP]** Fixo: usa `ProviderId`/`ModelId` da versão do agente. Se houver
     `fallback_model` configurado e o erro for `ProviderUnavailable`,
     `ProviderRateLimited` ou circuito aberto, tenta o fallback uma vez.
--   O router rejeita modelos sem `supports_tools` quando o agente tem
-    ferramentas habilitadas.
+-   Com um modelo sem `supports_tools`, o agente roda sem ferramentas (elas
+    não são oferecidas) em vez de falhar.
 -   **[Posterior]** Roteamento por política: complexidade, custo, latência,
     tamanho de contexto e restrições de privacidade (ex.: "somente modelos
     locais").
@@ -651,7 +683,11 @@ Responsabilidades de cada adaptador:
     1.  está habilitada na versão do agente (`AgentTools`);
     2.  os `required_scopes` estão contidos em `ctx.security.scopes`;
     3.  o risco é permitido pela política vigente (MVP: `read` e `draft`);
-    4.  não está bloqueada por kill switch.
+    4.  não está bloqueada por kill switch (`killswitch:tool:<nome>`);
+    5.  o modelo declara `supports_tools`.
+
+    No MVP, o escopo exigido é `tool:<nome>`, emitido pelo Go para cada
+    ferramenta da versão publicada.
 -   A autorização é **reavaliada no momento da execução**, não só na hora de
     listar.
 
@@ -680,8 +716,20 @@ ToolCallRequest
 | `memory_save` | draft | Não* | Grava fato semântico com proveniência `tool:memory_save` |
 | `kb_search` | read | Sim | Stub com a mesma interface do RAG futuro (MOD-10) |
 
-\* `memory_save` usa uma chave de deduplicação (hash do conteúdo + run), que a
-torna segura para reexecução.
+\* `memory_save` deduplica pelo hash do conteúdo normalizado (espaços
+colapsados, minúsculas) no escopo organização + dono + agente, com
+`ON CONFLICT DO NOTHING`. Por isso é marcada como segura para reexecução
+(`resume_safe`) na retomada.
+
+Implementação (fatia 5): argumentos validados com JSON Schema (Draft
+2020-12); timeout por ferramenta (`current_time` 5 s, `http_get` 20 s,
+memórias 45 s), com o pedido de cancelamento verificado durante a espera;
+saída truncada em `max_output_chars`; query string removida das URLs
+gravadas. O `http_get` não tem nenhum host interno liberado, aceita só
+`https` na porta 443 e refaz a checagem de domínio a cada redirect (até 3).
+Erro de ferramenta volta ao modelo como `ToolResult(ok=False)`; três
+seguidos encerram o Run com `tool_error_limit`; passar de `max_tool_calls`
+encerra com `limit_exceeded`.
 
 Ferramentas `write`, `destructive` e `external_irreversible` ficam fora do
 MVP até o Approval Center (seção 10.1 do documento-base).
@@ -763,15 +811,23 @@ falha com `ContextWindowExceeded`.
 -   Escopo obrigatório: `organization_id`, `owner_user_id` e, opcionalmente,
     `agent_id`. A busca filtra **sempre** por `organization_id` e
     `owner_user_id` do token, antes da similaridade vetorial.
--   Embeddings: modelo configurável por organização (OpenAI-compatible ou
-    Ollama). A coluna guarda `embedding_model` para permitir reindexação. Uma
-    troca de modelo exige reindexar.
+-   **Embeddings são da plataforma (decisão da fatia 5)**, não do provedor
+    do usuário: Ollama `/api/embed` com `bge-m3` (1024 dimensões), por
+    `EMBEDDINGS_URL` e `EMBEDDINGS_MODEL`, usados pelo engine (ferramentas) e
+    pelo Go (tela de memórias). O host vem da configuração e é confiável;
+    não passa pela regra de egress dos provedores. Sem o serviço, salvar e
+    buscar falham com `embeddings_unavailable` (503 na API, erro da
+    ferramenta no engine). A coluna guarda `embedding_model` para permitir
+    reindexação. Uma troca de modelo exige reindexar.
 -   Busca híbrida simples: similaridade de cosseno (pgvector HNSW) e filtro
     por `expires_at`. Limite padrão de 5 resultados, com score mínimo
     configurável.
 -   Proveniência (`source`), `confidence`, `sensitivity` e `expires_at` são
     obrigatórios no registro.
--   Deduplicação: hash normalizado do conteúdo por escopo.
+-   Deduplicação: hash normalizado do conteúdo por escopo, igual no Go e no
+    engine (SHA-256 do texto com espaços colapsados e em minúsculas).
+-   A busca do agente vê as memórias do usuário sem agente e as do próprio
+    agente; nunca as de outro agente.
 
 ### 11.2 Regras
 
@@ -797,6 +853,13 @@ revisão humana de memórias.
     atualiza `execution_steps`.
 -   Conteúdo: mensagens do Run, contadores (iterações, tool calls, tokens,
     custo), cursor do próximo Step, versão do schema do checkpoint.
+-   Na fatia 5, o checkpoint guarda em `turns` as mensagens do Run além do
+    histórico (assistente com `tool_calls`, resultados `tool`), mais
+    `iterations`, `tool_calls`, `tool_errors` e o texto já entregue. Na
+    retomada, as chamadas pedidas pelo modelo e ainda sem resultado são
+    reexecutadas se a ferramenta for `resume_safe`; um Step `tool_call`
+    aberto de ferramenta que não é segura (ou desconhecida) leva a
+    `unsafe_resume`.
 -   Só o último checkpoint é necessário para retomar. Os anteriores são
     mantidos por N dias para auditoria e depois expurgados.
 
@@ -850,12 +913,19 @@ Retomadas por Run são limitadas (padrão: 2). Acima disso, o Run vai para
 -   **Antes** de cada `model_call`: estima o custo máximo
     (`input_tokens` do contexto montado + `max_output_tokens`, multiplicados
     pelo preço do modelo) e verifica se cabe em `max_cost_usd - consumido` e
-    no saldo da organização ou do agente.
--   **Reserva** o valor estimado no Redis (`budget:{org}` com `DECRBY`
-    atômico). **Após** a resposta, faz a baixa pelo valor real e devolve a
-    diferença.
--   Se a reserva falhar: `BudgetExceeded` e o Run vai para `Failed` com
-    código `budget_exceeded`.
+    no limite mensal da organização.
+-   **Limite mensal da organização (fatia 5):** `organizations.monthly_budget_usd`
+    (vazio = sem limite), alterável só pelo dono. O gasto do mês (UTC) vem
+    de `org_month_spend()`, função `SECURITY DEFINER` que soma o
+    `usage_records` da organização inteira (o RLS só mostraria o do
+    usuário). O engine **reserva** o custo estimado num ZSET do Redis
+    (`budget:{org}:{AAAAMM}:reserved`, um membro por reserva com expiração)
+    por um script Lua atômico, que recusa se `gasto + reservas + estimativa`
+    passar do limite. **Após** a chamada, a reserva é devolvida; o valor real
+    já está em `usage_records`.
+-   Se não couber no limite do Run: `budget_exceeded`. Se não couber no
+    limite da organização: `org_budget_exceeded`. Nos dois casos o Run vai
+    para `Failed`.
 -   Todo consumo gera `usage_records` (tokens, custo, modelo, provedor, flag
     `estimated`). O Go consolida em `CostRecords` e corrige com lançamentos
     compensatórios, nunca com edição.
@@ -1035,7 +1105,7 @@ integração com OpenAI-compatible (fake) e com Ollama real.
 | 2 | Streaming via Redis Streams + Go, ou WebSocket direto do engine? | Redis Streams: mantém o Go como único ponto público e de autenticação. |
 | 3 | Tecnologia de sandbox | Avaliar gVisor, Firecracker ou Kata na Fase 2. Docker puro sem hardening não basta. |
 | 4 | Custo de modelos locais | Preço 0 com tokens contabilizados; custo de infraestrutura fica para FinOps. |
-| 5 | Modelo de embeddings padrão | Configurável; padrão a definir após benchmark em português. |
+| 5 | Modelo de embeddings padrão | `bge-m3` no Ollama (decidido na fatia 5); benchmark em português com o modelo real ainda pendente. |
 | 6 | Motor de políticas declarativas | OPA ou Cedar, a decidir junto com o Approval Center. |
 | 7 | Contagem de tokens antes da chamada | Tokenizer por família de modelo; fallback por heurística (caracteres/4) marcado como estimado. |
 
