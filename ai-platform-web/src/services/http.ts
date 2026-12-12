@@ -73,18 +73,30 @@ function withCrossTabLock<T>(fn: () => Promise<T>): Promise<T> {
  * renovação falhar, avisa que a sessão acabou.
  */
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  let resp = await send(path, init, accessToken)
-  if (resp.status === 401) {
-    try {
-      await refreshSession()
-    } catch {
-      accessToken = null
-      onSessionLost?.()
-      return parse<T>(resp)
-    }
-    resp = await send(path, init, accessToken)
+  return parse<T>(await authed(path, init))
+}
+
+/**
+ * Como apiFetch, mas devolve a resposta sem ler o corpo (streams SSE). Erros
+ * HTTP viram ApiError.
+ */
+export async function apiStream(path: string, init: RequestInit = {}): Promise<Response> {
+  const resp = await authed(path, init)
+  if (!resp.ok) await parse(resp)
+  return resp
+}
+
+async function authed(path: string, init: RequestInit): Promise<Response> {
+  const resp = await send(path, init, accessToken)
+  if (resp.status !== 401) return resp
+  try {
+    await refreshSession()
+  } catch {
+    accessToken = null
+    onSessionLost?.()
+    return resp
   }
-  return parse<T>(resp)
+  return send(path, init, accessToken)
 }
 
 /** Requisição sem Bearer (login, cadastro, logout). */
