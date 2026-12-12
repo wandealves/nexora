@@ -112,17 +112,27 @@ e 9).
 
 | Canal | Direção | Uso | Garantia |
 |---|---|---|---|
-| RabbitMQ `engine.commands` | Go → Engine | `run.start`, `run.cancel` | At-least-once + idempotência |
-| RabbitMQ `engine.events` (topic) | Engine → Go | Eventos de ciclo de vida, mensagens finais, consumo | At-least-once, ordenado por `run_id` + `seq` |
-| Redis Streams `run:{run_id}:deltas` | Engine → Go | Deltas de texto em streaming | Best-effort; TTL curto |
+| RabbitMQ `engine.commands` (direct, durável) | Go → Engine | `run.start` | At-least-once + idempotência |
+| Redis Stream `conv:{conversation_id}:events` | Engine e Go → navegador (via SSE do Go) | Todos os eventos da conversa (seção 4.4), inclusive deltas | Best-effort; `MAXLEN ~1000`, expira em 1 h |
+| Redis `cancel:{run_id}` | Go → Engine | Pedido de interrupção (seção 13.2) | Lido a cada Step e durante o streaming |
 | Redis `killswitch:*` | Go → Engine | Kill switch (seção 13.4) | Lido a cada Step |
-| HTTP interno (FastAPI) | Go → Engine | Health, consulta de Run, teste de provedor | Síncrono |
+| HTTP interno (FastAPI) | Go → Engine | Health e readiness | Síncrono |
+| RabbitMQ `engine.events` (topic) | Engine → Go | Consumo e cobrança | **Fatia 5** (ainda não existe) |
 
-O Go consome `engine.events`, persiste o que for de sua responsabilidade e
-repassa ao cliente por SSE (ou WebSocket). Para streaming, o Go lê o Redis
-Stream do Run e envia os deltas. Se o cliente reconectar, usa o `seq` para
-retomar. A mensagem final consolidada chega sempre pelo canal durável, então
-perder deltas nunca perde a resposta.
+**Decisão da fatia 4: eventos só pelo Redis.** O engine grava todos os
+eventos da conversa num único Redis Stream; o SSE do Go
+(`GET /conversations/{id}/events`) lê esse stream depois de conferir a
+conversa sob RLS, e o `Last-Event-ID` é o ID da entrada no stream. A verdade
+durável fica no Postgres: o engine grava a mensagem do assistente,
+`task_executions`, `execution_steps`, `checkpoints` e `usage_records`. Se o
+stream se perder ou expirar, o cliente recarrega o histórico e
+`GET /runs/{id}`, então perder eventos nunca perde a resposta. A fila
+`engine.events` só será criada quando o Go precisar reagir a eventos
+(consumo e cobrança, fatia 5).
+
+O Go também declara a fila `engine.commands` (com os mesmos argumentos do
+engine) e publica com *publisher confirms*: comandos enviados com o engine
+fora do ar ficam guardados.
 
 ### 4.2 Comando `run.start`
 
@@ -152,10 +162,15 @@ perder deltas nunca perde a resposta.
 
 ### 4.3 Context token
 
--   JWT assinado pelo Go (chave assimétrica; o engine só tem a chave pública).
+-   JWT EdDSA (Ed25519) assinado pelo Go com uma chave **própria**
+    (`ENGINE_CONTEXT_PRIVATE_KEY`), separada da que assina o login: o engine
+    só tem a pública (`ENGINE_CONTEXT_PUBLIC_KEY`) e não consegue emitir
+    tokens de usuário. `iss = nexora-api`, `aud = nexora-engine`. `make env`
+    gera o par.
 -   Claims: `org` (OrganizationId), `sub` (OwnerUserId), `run`, `agv`
-    (AgentVersionId), `scopes` (ferramentas e recursos autorizados),
-    `exp` (curto: duração máxima do Run + margem), `jti`.
+    (AgentVersionId), `scopes` (ferramentas e recursos autorizados; vazio até
+    a fatia 5), `exp` (prazo do Run + 2 min), `jti`. Cada republicação do
+    comando leva um token novo.
 -   O engine **rejeita** o comando se o token for inválido ou expirado, ou se
     `run`/`agv` não baterem com o corpo.
 -   `organization_id` e `owner_user_id` usados em **todas** as consultas vêm
@@ -190,6 +205,18 @@ Envelope comum:
 | `run.error` | Erro classificado (código, mensagem segura, retryable) |
 
 O consumidor deve ser idempotente por `event_id` e ordenar por `(run_id, seq)`.
+
+**No MVP (fatia 4):** o envelope gravado no stream não leva
+`organization_id` nem `owner_user_id` (o stream já é de uma conversa só) e
+os tipos emitidos são `run.status_changed` (`{status, error_code?}`),
+`message.delta` (`{text, step_id}`), `message.completed` (`{message}`),
+`usage.recorded` (`{input_tokens, output_tokens, cost_usd, estimated}`) e
+`run.error` (`{code, message, retryable}`). O `seq` por Run fica no Redis
+(`run:{run_id}:seq`) para continuar crescendo depois de uma retomada. O Go
+também escreve no stream quando ele mesmo muda o status (Run cancelado na
+fila, prazo vencido, retomadas esgotadas). Um novo `run.status_changed`
+`running` no mesmo Run indica retomada: o cliente descarta o texto parcial
+e recomeça. `step.*` e `tool.*` entram com as ferramentas, na fatia 5.
 
 ------------------------------------------------------------------------
 
@@ -486,7 +513,7 @@ tenant. Ele pode ser exibido ao usuário.
 | Running | Succeeded | Resposta final do modelo | Worker |
 | Running | Failed | Erro não recuperável ou retries esgotados | Worker |
 | Running | Cancelled | `run.cancel` ou kill switch | Worker |
-| Running | TimedOut | `deadline` atingido | Worker / reaper |
+| Running | TimedOut | `deadline` atingido | Worker / dispatcher do Go |
 | Running | WaitingForInput | Ferramenta `ask_user` [Posterior] | Worker |
 | WaitingForInput | Running | Nova mensagem do usuário | Engine |
 | WaitingForInput | Cancelled / TimedOut | Cancelamento / expiração | Engine |
@@ -777,10 +804,23 @@ revisão humana de memórias.
 
 -   O worker adquire o Run com
     `UPDATE task_executions SET lease_owner = :w, lease_until = now() + 30s WHERE id = :id AND (lease_until IS NULL OR lease_until < now())`.
--   Heartbeat a cada 10 s renova `lease_until`.
--   Um **reaper** periódico encontra Runs em `Running` com lease vencido e
-    republica o comando `run.resume` (interno). Se o `deadline` já passou, o
-    Run vai para `TimedOut`.
+-   Heartbeat a cada 10 s renova `lease_until`. Se a renovação falhar, o
+    worker abandona o Run sem gravar nada (outro worker pode ter assumido).
+-   **Quem reagenda é o Go (decisão da fatia 4).** Com RLS, nenhum serviço
+    varre execuções de todas as organizações; a função `SECURITY DEFINER`
+    `runs_needing_dispatch(limit)` (só `EXECUTE` para `nexora_api`) devolve
+    apenas IDs, tenant e a ação. Um dispatcher no processo da API (a cada
+    5 s, com `pg_try_advisory_lock` para rodar em uma instância só):
+    -   republica `run.start`, com context token novo, para Runs `queued`
+        não publicados há 15 s (cobre a falha de publicar logo depois do
+        commit) e para Runs `running` com lease vencido;
+    -   marca `timed_out` os que passaram do `deadline`;
+    -   marca `failed` com `resume_limit` os que já foram retomados 2 vezes
+        e com `dispatch_failed` os `queued` publicados 5 vezes sem início.
+
+    Ao encerrar um Run, o Go grava a flag `cancel:{run_id}` (para o engine
+    parar, se ainda estiver rodando) e avisa o navegador pelo stream. O
+    engine não tem reaper próprio.
 
 ### 12.3 Regras de retomada
 
@@ -824,7 +864,10 @@ Retomadas por Run são limitadas (padrão: 2). Acima disso, o Run vai para
 
 ### 13.2 Cancelamento
 
--   `run.cancel` grava a flag `cancel:{run_id}` no Redis e publica o comando.
+-   `POST /conversations/{id}/stop` no Go: Run ainda `queued` é cancelado
+    direto pelo Go (CAS de status); Run `running` recebe a flag
+    `cancel:{run_id}` no Redis e quem faz a transição é o engine. Não há
+    comando `run.cancel`: a flag basta.
 -   O worker verifica a flag em `guard()` entre Steps e, durante o streaming,
     a cada chunk. Ao detectar: fecha o stream do provedor, aborta a ferramenta
     em execução (cancelamento cooperativo via `asyncio`), salva o checkpoint e
@@ -836,7 +879,9 @@ Retomadas por Run são limitadas (padrão: 2). Acima disso, o Run vai para
 
 -   `deadline = início + timeout_seconds`, verificado em `guard()`. Cada
     chamada de modelo ou ferramenta usa `min(timeout próprio, tempo restante)`.
--   O reaper (seção 12.2) cobre Runs cujo worker morreu.
+-   O dispatcher do Go (seção 12.2) cobre Runs cujo worker morreu e Runs que
+    passaram do prazo. O Go define `deadline = criação + timeout_seconds +
+    30 s` (folga de fila).
 
 ### 13.4 Kill switch
 

@@ -17,8 +17,8 @@ banco (com RLS) → web, com testes de isolamento entre organizações e usuári
 | 1 | Autenticação e tenant | Pronta | `9d9f7a8` … `966cd52` |
 | 2 | Provedores e modelos | Pronta | `01c6dcb` … `835f676` |
 | 3 | Agentes: rascunho, versões publicadas, ciclo de vida, ferramentas permitidas | Pronta | `7cb7b77` … `6bf3f71` |
-| 4 | Conversa com streaming: Run no Go → RabbitMQ → engine → SSE | Próxima | |
-| 5 | Ferramentas (`current_time`, `http_get`, memórias), tarefas assíncronas e consumo | Planejada | |
+| 4 | Conversa com streaming: Run no Go → RabbitMQ → engine → SSE | Pronta | `27f597d` … `7c49f58` |
+| 5 | Ferramentas (`current_time`, `http_get`, memórias), tarefas assíncronas e consumo | Próxima | |
 
 Depois do MVP: Approval Center, RAG e base de conhecimento, MCP e sandbox
 (Fase 2).
@@ -65,6 +65,25 @@ Depois do MVP: Approval Center, RAG e base de conhecimento, MCP e sandbox
   recusado.
 - Leitura de workspaces e tela de Agentes no web.
 
+### Fatia 4: conversa com streaming
+- Go: conversas, histórico, envio de mensagem (mensagem + Run numa
+  transação, `Idempotency-Key`, uma execução ativa por conversa), Parar,
+  `GET /runs/{id}` e SSE lido do Redis Stream da conversa com
+  `Last-Event-ID`.
+- Go → engine: comando `run.start` no RabbitMQ com *publisher confirms* e
+  context token Ed25519 de chave própria.
+- Dispatcher no Go: republica comandos perdidos e Runs com worker morto,
+  encerra Runs vencidos ou com retomadas esgotadas.
+- Engine: consumidor, worker com lease e heartbeat, checkpoints, retomada,
+  limites de iterações, tokens, custo e prazo, kill switches, cancelamento,
+  modelo reserva; adaptadores OpenAI compatível e Ollama com streaming;
+  credenciais decifradas e egress com as mesmas regras do Go.
+- Web: tela Conversas com resposta aparecendo aos poucos, Parar, erros em
+  linguagem simples e reconexão do stream.
+- Verificado de ponta a ponta no compose com um provedor falso, inclusive
+  derrubando o engine no meio de uma resposta (o Run foi retomado e
+  concluído).
+
 ## Decisões tomadas
 
 | Tema | Decisão |
@@ -78,9 +97,23 @@ Depois do MVP: Approval Center, RAG e base de conhecimento, MCP e sandbox
 | Modelo de versão publicada | `agent_versions` referencia o modelo, que não pode ser excluído enquanto houver versão publicada usando-o. |
 | Autonomia no MVP | Só `assistant` e `assisted`; os demais níveis esperam o Approval Center. |
 | Dimensão dos embeddings | 1024 (pensando no bge-m3), ainda sujeita à escolha do modelo. |
+| Eventos do engine para o navegador | Só pelo Redis Stream da conversa (`conv:{id}:events`), lido pelo SSE do Go; o Postgres é a fonte durável. `engine.events` no RabbitMQ fica para a fatia 5. |
+| Reagendamento de Runs | Feito pelo Go (dispatcher com `runs_needing_dispatch`); o engine não tem reaper. |
+| Context token | Chave Ed25519 própria (`ENGINE_CONTEXT_PRIVATE_KEY`); o engine só tem a pública. |
+| Interromper resposta | Flag `cancel:{run_id}` no Redis; sem comando `run.cancel`. Run ainda na fila é cancelado pelo Go. |
 | Versões das dependências | Sempre as estáveis mais recentes, respeitando a trava do pnpm para pacotes recém-publicados. TypeScript em 6.0 enquanto o typescript-eslint não suportar a 7. |
 
 ## Em aberto
+
+- **Fatia 5 herda:** passar ferramentas ao modelo (o engine ainda ignora as
+  ferramentas do agente), `engine.events` para consumo e cobrança, saldo
+  por organização, circuit breaker por provedor e Runs de tarefa (o
+  dispatcher hoje só trata Runs de conversa).
+- **Teste com modelo real:** a fatia 4 foi verificada só com um provedor
+  falso. Falta conversar com um modelo do Ollama do compose, que depende de
+  baixar o modelo (`ollama pull llama3.2:1b`, cerca de 1,3 GB).
+- **Rotas no web:** a navegação não tem URL própria; recarregar a página
+  volta para o início.
 
 - **Modelo de embeddings:** escolher depois de testar em português.
 - **Tecnologia de sandbox:** escolher na Fase 2.
