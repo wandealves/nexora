@@ -13,7 +13,7 @@ type Page<T> = { items: T[]; next_cursor?: string | null }
 const json = (body: unknown) => JSON.stringify(body)
 
 /** Busca todas as páginas (o cadastro de um usuário é pequeno). */
-async function all<T>(path: string): Promise<T[]> {
+export async function all<T>(path: string): Promise<T[]> {
   const sep = path.includes('?') ? '&' : '?'
   const items: T[] = []
   let cursor: string | null | undefined
@@ -39,6 +39,8 @@ export const deleteProvider = (id: string) => apiFetch<void>(`/api/v1/providers/
 
 export const testProvider = (id: string) =>
   apiFetch<ProviderTestResult>(`/api/v1/providers/${id}/test`, { method: 'POST' })
+
+export const listAllModels = () => all<Model>('/api/v1/models')
 
 export const listModels = (providerId: string) =>
   all<Model>(`/api/v1/models?provider_id=${encodeURIComponent(providerId)}`)

@@ -3,9 +3,10 @@ import { useState } from 'react'
 import { AuthPage } from '../features/auth/AuthPage'
 import { AuthProvider } from '../features/auth/AuthProvider'
 import { useAuth, type Session } from '../features/auth/AuthContext'
+import { AgentsPage } from '../features/agents/AgentsPage'
 import { ProvidersPage } from '../features/providers/ProvidersPage'
 
-type View = 'home' | 'providers'
+type View = 'home' | 'agents' | 'providers'
 
 function Shell() {
   const auth = useAuth()
@@ -25,6 +26,9 @@ function Shell() {
             <button type="button" className="secondary" aria-current={view === 'home'} onClick={() => setView('home')}>
               Início
             </button>
+            <button type="button" className="secondary" aria-current={view === 'agents'} onClick={() => setView('agents')}>
+              Agentes
+            </button>
             <button
               type="button"
               className="secondary"
@@ -38,6 +42,8 @@ function Shell() {
       </header>
       {auth.status === 'anonymous' ? (
         <AuthPage />
+      ) : view === 'agents' ? (
+        <AgentsPage onGoToProviders={() => setView('providers')} />
       ) : view === 'providers' ? (
         <ProvidersPage />
       ) : (

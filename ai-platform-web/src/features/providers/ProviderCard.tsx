@@ -12,7 +12,7 @@ import {
   type ProviderTestResult,
 } from '../../services/providers'
 import { toFormErrors } from '../../shared/errors'
-import { ConfirmButton } from './ConfirmButton'
+import { ConfirmButton } from '../../shared/ConfirmButton'
 import { ModelForm } from './ModelForm'
 
 type Props = {

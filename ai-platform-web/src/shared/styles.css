@@ -38,7 +38,8 @@ form {
 }
 
 .field input,
-.field select {
+.field select,
+.field textarea {
   padding: 0.5rem;
   font: inherit;
 }
@@ -136,4 +137,15 @@ button[aria-current='true'] {
   justify-content: space-between;
   align-items: center;
   gap: 1rem;
+}
+
+fieldset {
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 8px;
+  padding: 1rem;
+}
+
+.check select {
+  padding: 0.25rem;
+  font: inherit;
 }
