@@ -64,3 +64,7 @@ func (*Server) ListTasks(context.Context, gen.ListTasksRequestObject) (gen.ListT
 func (*Server) UpdateWorkspace(context.Context, gen.UpdateWorkspaceRequestObject) (gen.UpdateWorkspaceResponseObject, error) {
 	return nil, ErrNotImplemented
 }
+
+func (*Server) UpdateOrganization(context.Context, gen.UpdateOrganizationRequestObject) (gen.UpdateOrganizationResponseObject, error) {
+	return nil, ErrNotImplemented
+}

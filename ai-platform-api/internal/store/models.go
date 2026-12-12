@@ -687,11 +687,12 @@ type Message struct {
 }
 
 type Organization struct {
-	ID        uuid.UUID
-	Name      string
-	Slug      string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID               uuid.UUID
+	Name             string
+	Slug             string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	MonthlyBudgetUsd pgtype.Numeric
 }
 
 type RefreshToken struct {

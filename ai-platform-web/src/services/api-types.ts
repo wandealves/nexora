@@ -148,14 +148,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Organização do token */
+        /** Organização do token, com o limite e o gasto do mês */
         get: operations["getOrganization"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** Altera o limite mensal de gasto (só o dono da organização) */
+        patch: operations["updateOrganization"];
         trace?: never;
     };
     "/api/v1/workspaces": {
@@ -650,7 +651,12 @@ export interface paths {
         /** Lista tarefas */
         get: operations["listTasks"];
         put?: never;
-        /** Cria uma tarefa assíncrona e enfileira a execução */
+        /**
+         * Cria uma tarefa assíncrona e enfileira a execução
+         * @description O agente precisa estar ativo, com versão publicada (senão 409
+         *     `agent_not_active`; agente inexistente: 400 `agent_not_found`). A
+         *     mesma `Idempotency-Key` devolve a tarefa já criada.
+         */
         post: operations["createTask"];
         delete?: never;
         options?: never;
@@ -688,7 +694,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancela a execução da tarefa */
+        /**
+         * Cancela a execução da tarefa
+         * @description Sem execução em andamento, responde 409 `no_active_run`.
+         */
         post: operations["cancelTask"];
         delete?: never;
         options?: never;
@@ -739,10 +748,19 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Lista ou busca memórias */
+        /**
+         * Lista ou busca memórias
+         * @description Com `q`, busca por similaridade (até `limit` resultados, sem
+         *     paginação). Sem o serviço de embeddings, a busca responde 503
+         *     `embeddings_unavailable`.
+         */
         get: operations["listMemories"];
         put?: never;
-        /** Cria memória */
+        /**
+         * Cria memória
+         * @description Gravada com `source = user`. Conteúdo igual no mesmo escopo: 409
+         *     `memory_exists`. Agente de outro usuário: 400 `agent_not_found`.
+         */
         post: operations["createMemory"];
         delete?: never;
         options?: never;
@@ -776,7 +794,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Consumo agregado do usuário no período */
+        /**
+         * Consumo agregado do usuário no período
+         * @description Só o consumo do próprio usuário. `from` e `to` são datas UTC
+         *     inclusivas, com no máximo 366 dias. Padrão de `group_by`: `agent`.
+         */
         get: operations["getUsage"];
         put?: never;
         post?: never;
@@ -870,8 +892,19 @@ export interface components {
             id: string;
             name: string;
             slug: string;
+            /**
+             * @description Limite de gasto do mês (UTC) para a organização inteira. Ausente =
+             *     sem limite. Só em `GET/PATCH /organization`.
+             */
+            monthly_budget_usd?: string;
+            /** @description Gasto da organização no mês corrente (UTC). Só em `GET/PATCH /organization`. */
+            month_spend_usd?: components["schemas"]["Decimal"];
             /** Format: date-time */
             created_at: string;
+        };
+        OrganizationUpdate: {
+            /** @description Valor em dólares com até 2 casas decimais; null remove o limite */
+            monthly_budget_usd: string | null;
         };
         WorkspaceInput: {
             name: string;
@@ -1145,7 +1178,16 @@ export interface components {
         };
         /** @enum {string} */
         ConversationEventType: "run.status_changed" | "message.delta" | "message.completed" | "tool.called" | "tool.completed" | "usage.recorded" | "run.error";
-        /** @description Conteúdo do campo `data` de cada evento SSE */
+        /**
+         * @description Conteúdo do campo `data` de cada evento SSE. `data` por tipo:
+         *     - `run.status_changed`: `{status, error_code?}`
+         *     - `message.delta`: `{text, step_id}`
+         *     - `message.completed`: `{message}`
+         *     - `tool.called`: `{tool_call_id, name, arguments}` (argumentos com redaction)
+         *     - `tool.completed`: `{tool_call_id, name, ok, summary, error_code?}`
+         *     - `usage.recorded`: `{input_tokens, output_tokens, cost_usd, estimated}`
+         *     - `run.error`: `{code, message, retryable}`
+         */
         ConversationEvent: {
             type: components["schemas"]["ConversationEventType"];
             /** Format: uuid */
@@ -1204,10 +1246,12 @@ export interface components {
             id: string;
             /** Format: uuid */
             agent_id: string;
+            agent_name?: string;
             /** Format: uuid */
             workspace_id: string;
             title: string;
             input: string;
+            /** @description Status da execução mais recente da tarefa */
             status: components["schemas"]["RunStatus"];
             result?: string | null;
             latest_run?: components["schemas"]["Run"] | null;
@@ -1276,6 +1320,8 @@ export interface components {
         UsageItem: {
             /** @description agent_id, nome do modelo ou data, conforme `group_by` */
             key: string;
+            /** @description Nome do agente quando `group_by = agent` */
+            label?: string;
             runs: number;
             input_tokens: number;
             output_tokens: number;
@@ -1342,6 +1388,15 @@ export interface components {
         TooManyRequests: {
             headers: {
                 "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Dependência indisponível */
+        ServiceUnavailable: {
+            headers: {
                 [name: string]: unknown;
             };
             content: {
@@ -1583,6 +1638,34 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            default: components["responses"]["Error"];
+        };
+    };
+    updateOrganization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrganizationUpdate"];
+            };
+        };
+        responses: {
+            /** @description Organização atualizada */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Organization"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             default: components["responses"]["Error"];
         };
     };
@@ -2810,7 +2893,9 @@ export interface operations {
                     "application/json": components["schemas"]["MemoryList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Error"];
         };
     };
@@ -2838,6 +2923,8 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
             default: components["responses"]["Error"];
         };
     };
