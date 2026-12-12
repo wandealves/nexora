@@ -9,7 +9,9 @@ O comportamento vem do nome do modelo:
 - `fake-mid-error`: emite texto e depois interrompe com erro.
 - `fake-tools`: usa as ferramentas oferecidas conforme a mensagem ("lembre"
   → memory_save, "lembra"/"memória" → memory_search, "hora" →
-  current_time) e responde com o resultado.
+  current_time) e responde com o resultado. Também encadeia as ferramentas
+  do workspace, uma por passo e nesta ordem: "crie" → fs_write de notas.md,
+  "rode" → shell_exec (wc, id, teste de rede, ls /), "apague" → fs_delete.
 
 `POST /api/embed` imita o Ollama com embeddings determinísticos de 1024
 dimensões (tests/fake_embeddings.py), para testar memórias sem baixar o
@@ -82,8 +84,41 @@ def _tool_call(name: str, arguments: dict[str, Any]) -> bytes:
     )
 
 
+NOTES = "Resumo do Nexora\n- agentes que agem no computador\n- sandbox isolado\n"
+SHELL = (
+    "wc -l notas.md; id -u; "
+    "(curl -sS -m 3 https://example.com >/dev/null 2>&1 && echo rede: sim || echo rede: nao); "
+    "ls /"
+)
+WORKSPACE_STEPS = [
+    ("crie", "fs_write", {"path": "notas.md", "content": NOTES}),
+    ("rode", "shell_exec", {"command": SHELL}),
+    ("apague", "fs_delete", {"path": "notas.md"}),
+]
+
+
+def _workspace_step(messages: list[dict[str, Any]], offered: set[str]) -> tuple[str, Any] | None:
+    """Próxima ferramenta do workspace pedida na última mensagem do usuário."""
+    users = [i for i, m in enumerate(messages) if m.get("role") == "user"]
+    if not users:
+        return None
+    text = str(messages[users[-1]].get("content") or "").lower()
+    done = {
+        c.get("function", {}).get("name")
+        for m in messages[users[-1] :]
+        for c in m.get("tool_calls") or []
+    }
+    for word, name, args in WORKSPACE_STEPS:
+        if word in text and name in offered and name not in done:
+            return "tool", (name, args)
+    return None
+
+
 def _plan_tools(messages: list[dict[str, Any]], offered: set[str]) -> tuple[str, Any]:
     """Próximo passo do fake-tools: ("text", texto) ou ("tool", (nome, argumentos))."""
+    step = _workspace_step(messages, offered)
+    if step is not None:
+        return step
     last = messages[-1] if messages else {}
     if last.get("role") == "tool":
         content = str(last.get("content") or "")
